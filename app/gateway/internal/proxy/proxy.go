@@ -27,6 +27,8 @@ func NewSet(upstreams []config.Upstream) (*Set, error) {
 
 func newSet(upstreams []config.Upstream, timeout time.Duration) (*Set, error) {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
+	// 透明代理不设总超时，ResponseHeaderTimeout 仅约束等待上游响应头阶段；
+	// 响应体阶段由客户端断开或上游主动关闭释放连接。
 	transport.ResponseHeaderTimeout = timeout
 	transport.MaxIdleConns = 256
 	transport.MaxIdleConnsPerHost = 32

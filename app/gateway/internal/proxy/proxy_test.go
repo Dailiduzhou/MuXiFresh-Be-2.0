@@ -101,11 +101,20 @@ func TestResponseHeaderTimeout(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	w := httptest.NewRecorder()
-	p.ServeHTTP(w, httptest.NewRequest("GET", "/", nil).WithContext(ctx))
+	done := make(chan struct{})
+	go func() {
+		p.ServeHTTP(w, httptest.NewRequest("GET", "/", nil).WithContext(ctx))
+		close(done)
+	}()
 	select {
 	case <-started:
-	default:
+	case <-ctx.Done():
 		t.Fatal("upstream never received request")
+	}
+	select {
+	case <-done:
+	case <-ctx.Done():
+		t.Fatal("proxy did not return before request deadline")
 	}
 	if w.Code != http.StatusBadGateway || ctx.Err() != nil {
 		t.Fatal(w.Code, ctx.Err())
