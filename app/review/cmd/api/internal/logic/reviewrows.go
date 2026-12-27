@@ -114,17 +114,18 @@ func buildReviewRows(ctx context.Context, svcCtx *svc.ServiceContext, group, sch
 			logx.WithContext(ctx).Errorf("buildReviewRows: missing schedule for user %s, skip", userId)
 			continue
 		}
-		admissionStatus := entryForm.AdmissionStatus
-		if admissionStatus == "" {
-			admissionStatus = schedule.AdmissionStatus
-		}
-		if status != "" && admissionStatus != status {
-			continue
-		}
-
 		userInfo := userInfoMap[userId]
 		if userInfo == nil {
 			logx.WithContext(ctx).Errorf("buildReviewRows: missing userinfo for user %s, skip", userId)
+			continue
+		}
+		// 只有当届表可以回退到当前 schedule 状态；历届旧表缺少字段时保持空值，
+		// 避免把当前届录取状态展示到历史行。
+		admissionStatus := entryForm.AdmissionStatus
+		if admissionStatus == "" && entryForm.ID == userInfo.EntryFormID {
+			admissionStatus = schedule.AdmissionStatus
+		}
+		if status != "" && admissionStatus != status {
 			continue
 		}
 

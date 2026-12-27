@@ -22,7 +22,18 @@ func TestAdmissionRowsByCycle(t *testing.T) {
 	f := s.EntryFormModel.(*reviewForms)
 	first := f.forms[0]
 	first.AdmissionStatus = globalKey.Formal
-	f.forms = []*form.EntryForm{first, {ID: primitive.NewObjectID(), UserId: first.UserId, AdmissionStatus: globalKey.Registered}, {ID: primitive.NewObjectID(), UserId: first.UserId}}
+	current := &form.EntryForm{ID: primitive.NewObjectID(), UserId: first.UserId}
+	legacyHistory := &form.EntryForm{ID: primitive.NewObjectID(), UserId: first.UserId}
+	f.forms = []*form.EntryForm{first, {ID: primitive.NewObjectID(), UserId: first.UserId, AdmissionStatus: globalKey.Registered}, current, legacyHistory}
+	users, err := s.UserInfoModel.FindByUserIds(context.Background(), []string{first.UserId.Hex()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, user := range users {
+		if user.ID == first.UserId {
+			user.EntryFormID = current.ID
+		}
+	}
 	s.ScheduleClient.(*reviewSchedules).schedules[0].AdmissionStatus = globalKey.Internship
 	rows := func(filter string) []types.Row {
 		out, err := buildReviewRows(context.Background(), s, "", "", "", filter, time.Time{}, time.Time{})
@@ -32,10 +43,13 @@ func TestAdmissionRowsByCycle(t *testing.T) {
 		return out
 	}
 	all := rows("")
-	if len(all) != 3 || all[0].AdmissionStatus != globalKey.Formal || all[1].AdmissionStatus != globalKey.Registered || all[2].AdmissionStatus != globalKey.Internship {
+	if len(all) != 4 || all[0].AdmissionStatus != globalKey.Formal || all[1].AdmissionStatus != globalKey.Registered || all[2].AdmissionStatus != globalKey.Internship || all[3].AdmissionStatus != "" {
 		t.Fatal(all)
 	}
 	if got := rows(globalKey.Formal); len(got) != 1 || got[0].FormID != first.ID.Hex() {
+		t.Fatal(got)
+	}
+	if got := rows(globalKey.Internship); len(got) != 1 || got[0].FormID != current.ID.Hex() {
 		t.Fatal(got)
 	}
 }

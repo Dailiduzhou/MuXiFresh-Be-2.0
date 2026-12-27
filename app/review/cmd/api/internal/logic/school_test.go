@@ -42,7 +42,9 @@ func schoolReviewSvc() *svc.ServiceContext {
 		{ID: primitive.NewObjectID(), Name: "丙", School: "华师"},
 	}
 	for _, u := range users {
-		forms.forms = append(forms.forms, &model.EntryForm{ID: primitive.NewObjectID(), UserId: u.ID, Group: "Backend"})
+		form := &model.EntryForm{ID: primitive.NewObjectID(), UserId: u.ID, Group: "Backend"}
+		u.EntryFormID = form.ID
+		forms.forms = append(forms.forms, form)
 		schedules.schedules = append(schedules.schedules, &scheduleModel.Schedule{ID: primitive.NewObjectID(), UserID: u.ID})
 	}
 	return &svc.ServiceContext{

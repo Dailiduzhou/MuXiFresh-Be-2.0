@@ -73,12 +73,14 @@ func (l *SetAdmissionStatusLogic) SetAdmissionStatus(req *types.SetAdmissionStat
 		}
 	}()
 	if !formID.IsZero() {
-		form, e := l.svcCtx.EntryFormModel.FindOne(l.ctx, formID.Hex())
-		if e != nil {
-			return nil, e
+		form, findErr := l.svcCtx.EntryFormModel.FindOne(l.ctx, formID.Hex())
+		if findErr != nil {
+			err = findErr
+			return nil, err
 		}
 		if form.UserId != schedule.UserID {
-			return nil, model.ErrNotFound
+			err = model.ErrNotFound
+			return nil, err
 		}
 		old := form.AdmissionStatus
 		if err = checkAdmissionWrite(l.svcCtx.EntryFormModel.UpdateAdmissionStatus(l.ctx, formID, old, req.NewStatus)); err != nil {
