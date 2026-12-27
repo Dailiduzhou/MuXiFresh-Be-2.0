@@ -2,14 +2,17 @@ package logic
 
 import (
 	"context"
+	"time"
 
 	"MuXiFresh-Be-2.0/app/userauth/cmd/api/internal/common/code"
 	"MuXiFresh-Be-2.0/app/userauth/cmd/api/internal/common/mailer"
 	"MuXiFresh-Be-2.0/app/userauth/cmd/api/internal/svc"
 	"MuXiFresh-Be-2.0/app/userauth/cmd/api/internal/types"
+	"MuXiFresh-Be-2.0/common/globalKey"
 	"MuXiFresh-Be-2.0/common/tool"
 	"MuXiFresh-Be-2.0/common/xerr"
 
+	"github.com/google/uuid"
 	"github.com/zeromicro/go-zero/core/logx"
 )
 
@@ -30,14 +33,27 @@ func NewSendVerificationCodeLogic(ctx context.Context, svcCtx *svc.ServiceContex
 // SendVerificationCode 生成验证码并同步写入 Redis，然后交给进程内队列投递邮件。
 // 队列满或已关闭时回滚验证码，保证接口返回成功必然对应一个可校验的码。
 func (l *SendVerificationCodeLogic) SendVerificationCode(req *types.SendEmailCodeReq) (resp *types.SendEmailCodeResp, err error) {
+	switch req.Type {
+	case globalKey.Register, globalKey.SetPassword, globalKey.SetEmail:
+	default:
+		return nil, xerr.NewErrCode(xerr.REUQEST_PARAM_ERROR)
+	}
 	email, err := tool.ValidateEmail(req.Email)
 	if err != nil {
 		return nil, err
 	}
-	// Generate and persist the code synchronously so that a successful response
-	// guarantees the code can be verified, independent of email delivery.
+	requestID := uuid.NewString()
+	allowed, err := code.ReserveEmailSend(l.ctx, email, requestID)
+	if err != nil {
+		return nil, err
+	}
+	if !allowed {
+		return nil, xerr.NewErrCode(xerr.TOO_MANY_REQUESTS_ERROR)
+	}
+
 	randCode := tool.RandStringBytes(6)
 	if err = code.SetEmailCode(req.Type, email, randCode); err != nil {
+		l.rollback(email, req.Type, randCode, requestID)
 		return nil, err
 	}
 
@@ -49,7 +65,7 @@ func (l *SendVerificationCodeLogic) SendVerificationCode(req *types.SendEmailCod
 	}
 
 	if err = l.svcCtx.Mailer.Enqueue(body); err != nil {
-		l.rollback(email, req.Type, randCode)
+		l.rollback(email, req.Type, randCode, requestID)
 		// 队列满/已关闭是运维状态而非用户输入问题，日志记细节，
 		// 返回给前端的是稳定文案，避免把队列实现泄露成提示语。
 		l.Errorf("enqueue verification email for type %s failed: %v", req.Type, err)
@@ -59,11 +75,14 @@ func (l *SendVerificationCodeLogic) SendVerificationCode(req *types.SendEmailCod
 	return &types.SendEmailCodeResp{Flag: true}, nil
 }
 
-// rollback removes the freshly stored code when it can no longer be delivered,
-// so users are not left with a valid code they will never receive. It only
-// deletes its own value, never a newer code written by a concurrent resend.
-func (l *SendVerificationCodeLogic) rollback(email, codeType, randCode string) {
-	if err := code.DelEmailCodeIfMatch(codeType, email, randCode); err != nil {
-		l.Errorf("rollback verification code for %s failed: %v", email, err)
+// 写码或入队失败后只清理自己的验证码与配额，允许用户立即重试。
+func (l *SendVerificationCodeLogic) rollback(email, codeType, randCode, requestID string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(l.ctx), 3*time.Second)
+	defer cancel()
+	if err := code.DelEmailCodeIfMatchCtx(ctx, codeType, email, randCode); err != nil {
+		l.Errorf("rollback verification code for type %s failed: %v", codeType, err)
+	}
+	if err := code.RefundEmailSend(ctx, email, requestID); err != nil {
+		l.Errorf("refund verification quota for type %s failed: %v", codeType, err)
 	}
 }

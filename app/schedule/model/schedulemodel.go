@@ -23,6 +23,7 @@ type (
 		FindByUserIds(ctx context.Context, userIds []string) ([]*Schedule, error)
 		UpdateByUserId(ctx context.Context, data *Schedule) (*mongo.UpdateResult, error)
 		UpsertByUserId(ctx context.Context, data *Schedule) (*mongo.UpdateResult, error)
+		DeleteInitialSubmission(ctx context.Context, id, uid primitive.ObjectID) (int64, error)
 		InsertGetID(ctx context.Context, data *Schedule) (string, error)
 	}
 
@@ -100,7 +101,7 @@ func (m *defaultScheduleModel) UpdateByUserId(ctx context.Context, data *Schedul
 //   - 状态为实习期/已转正 → 过滤不命中，upsert 尝试插入却撞 user_id 唯一索引，
 //     返回重复键错误。调用方需读回判别：录取态拒绝、并发插入放行。
 //
-// 更新只刷新状态与 updateAt，createAt/user_id 仅插入时写入（$setOnInsert）。
+// 每次提交递增版本，防止并发复用的进度被初次提交的补偿误删。createAt/user_id 仅插入时写入（$setOnInsert）。
 func (m *defaultScheduleModel) UpsertByUserId(ctx context.Context, data *Schedule) (*mongo.UpdateResult, error) {
 	now := time.Now()
 
@@ -117,6 +118,7 @@ func (m *defaultScheduleModel) UpsertByUserId(ctx context.Context, data *Schedul
 				"admission_status":  data.AdmissionStatus,
 				"updateAt":          now,
 			},
+			"$inc": bson.M{"submit_rev": int64(1)},
 			"$setOnInsert": bson.M{
 				"user_id":  data.UserID,
 				"createAt": now,
@@ -124,6 +126,14 @@ func (m *defaultScheduleModel) UpsertByUserId(ctx context.Context, data *Schedul
 		},
 		options.Update().SetUpsert(true))
 	return res, err
+}
+
+// DeleteInitialSubmission 仅删除本次新建、未被其他提交复用且状态未变的进度。
+func (m *defaultScheduleModel) DeleteInitialSubmission(ctx context.Context, id, uid primitive.ObjectID) (int64, error) {
+	return m.conn.DeleteOne(ctx, bson.M{
+		"_id": id, "user_id": uid, "submit_rev": int64(1),
+		"entry_form_status": globalKey.Submitted, "admission_status": globalKey.Registered,
+	})
 }
 
 func (m *defaultScheduleModel) InsertGetID(ctx context.Context, data *Schedule) (string, error) {

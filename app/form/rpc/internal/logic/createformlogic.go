@@ -51,6 +51,7 @@ func (l *CreateFormLogic) CreateForm(in *pb.CreateReq) (*pb.CreateResp, error) {
 	}
 	formID, err := l.svcCtx.FormClient.InsertReturnID(l.ctx, &model.EntryForm{
 		UserId:        userId,
+		SubmitRev:     1,
 		Avatar:        avatar,
 		Major:         in.Major,
 		Grade:         in.Grade,

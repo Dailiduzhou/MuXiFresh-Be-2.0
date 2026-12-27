@@ -67,7 +67,7 @@ func containsFold(name, keyword string) bool {
 // buildReviewRows 查询报名表，并批量补充进度(schedule)与个人信息(userinfo)，
 // 避免逐条查询导致的 N+1 问题。缺少 schedule/userinfo 的记录会被跳过并记录日志。
 func buildReviewRows(ctx context.Context, svcCtx *svc.ServiceContext, group, school, grade, status string, startTime, endTime time.Time) ([]types.Row, error) {
-	entryForms, err := svcCtx.EntryFormModel.FindByGroup(ctx, group, school, grade, startTime, endTime)
+	entryForms, err := svcCtx.EntryFormModel.FindByGroup(ctx, group, grade, startTime, endTime)
 	if err != nil {
 		return nil, err
 	}
@@ -121,6 +121,11 @@ func buildReviewRows(ctx context.Context, svcCtx *svc.ServiceContext, group, sch
 		userInfo := userInfoMap[userId]
 		if userInfo == nil {
 			logx.WithContext(ctx).Errorf("buildReviewRows: missing userinfo for user %s, skip", userId)
+			continue
+		}
+
+		// 学校只存于 userinfo，列表分页和导出共用这里的筛选结果。
+		if school != "" && userInfo.School != school {
 			continue
 		}
 

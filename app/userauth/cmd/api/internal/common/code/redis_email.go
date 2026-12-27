@@ -1,6 +1,29 @@
 package code
 
+import "context"
+
 const (
+	// 同一邮箱各用途共用配额。窗口从首次预占起计时，后续请求不延长窗口。
+	// 集合只保存本窗口内的请求 ID，便于精确回补，最多 10 个成员。
+	reserveEmailSendScript = `
+local count = redis.call('scard', KEYS[2])
+if redis.call('exists', KEYS[1]) == 1 or count >= 10 then
+	return 0
+end
+redis.call('sadd', KEYS[2], ARGV[1])
+if count == 0 then
+	redis.call('expire', KEYS[2], 3600)
+end
+redis.call('setex', KEYS[1], 60, ARGV[1])
+return 1`
+
+	// 延迟到达的回补不能解除下一次发送的冷却，也不能扣减新窗口的用量。
+	refundEmailSendScript = `
+if redis.call('get', KEYS[1]) == ARGV[1] then
+	redis.call('del', KEYS[1])
+end
+return redis.call('srem', KEYS[2], ARGV[1])`
+
 	// 写入新码时同时清除旧的「已消费标记」：标记存在即代表这一代的码被用过，
 	// 新一代码写入后旧标记必须失效。
 	setEmailCodeScript = `
@@ -53,6 +76,21 @@ return 0`
 	usedCodeKeyPrefix = "used:"
 )
 
+func emailSendKeys(email string) []string {
+	prefix := "fresh:email:{" + email + "}:"
+	return []string{prefix + "cooldown", prefix + "window"}
+}
+
+func ReserveEmailSend(ctx context.Context, email, requestID string) (bool, error) {
+	result, err := redisClient.EvalCtx(ctx, reserveEmailSendScript, emailSendKeys(email), requestID)
+	return result == int64(1), err
+}
+
+func RefundEmailSend(ctx context.Context, email, requestID string) error {
+	_, err := redisClient.EvalCtx(ctx, refundEmailSendScript, emailSendKeys(email), requestID)
+	return err
+}
+
 func emailCodeTTL() int {
 	return EmailCodeExpired * 60
 }
@@ -70,7 +108,11 @@ func SetEmailCode(prefix string, key string, value string) error {
 // DelEmailCodeIfMatch removes the code only when it still equals value, so a
 // rollback cannot delete a newer code written by a concurrent resend.
 func DelEmailCodeIfMatch(prefix string, key string, value string) error {
-	_, err := redisClient.Eval(deleteEmailCodeIfMatchScript, []string{prefix + key}, value)
+	return DelEmailCodeIfMatchCtx(context.Background(), prefix, key, value)
+}
+
+func DelEmailCodeIfMatchCtx(ctx context.Context, prefix, key, value string) error {
+	_, err := redisClient.EvalCtx(ctx, deleteEmailCodeIfMatchScript, []string{prefix + key}, value)
 	return err
 }
 

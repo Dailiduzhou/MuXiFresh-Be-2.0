@@ -46,6 +46,7 @@ func (f *fakeSetEmailUserInfo) UpdateEmailByID(ctx context.Context, id primitive
 
 type fakeSetEmailUserAuth struct {
 	model.UserAuthModel
+	rollbackFn     func(context.Context, primitive.ObjectID, string, string) (*mongo.UpdateResult, error)
 	findByUserIDFn func(ctx context.Context, userId primitive.ObjectID) (*model.UserAuth, error)
 	updateFn       func(ctx context.Context, data *model.UserAuth) (*mongo.UpdateResult, error)
 }
@@ -56,6 +57,10 @@ func (f *fakeSetEmailUserAuth) FindOneByUserId(ctx context.Context, userId primi
 
 func (f *fakeSetEmailUserAuth) UpdateByUserId(ctx context.Context, data *model.UserAuth) (*mongo.UpdateResult, error) {
 	return f.updateFn(ctx, data)
+}
+
+func (f *fakeSetEmailUserAuth) UpdateEmailByUserIDIfMatch(ctx context.Context, uid primitive.ObjectID, expected, email string) (*mongo.UpdateResult, error) {
+	return f.rollbackFn(ctx, uid, expected, email)
 }
 
 func newSetEmailSvc(ui *fakeSetEmailUserInfo, ua *fakeSetEmailUserAuth) *svc.ServiceContext {
@@ -99,7 +104,7 @@ func TestSetEmail_UpdatesBothCollections(t *testing.T) {
 		},
 		updateEmailFn: func(_ context.Context, _ primitive.ObjectID, email string) (*mongo.UpdateResult, error) {
 			infoEmail = email
-			return &mongo.UpdateResult{}, nil
+			return &mongo.UpdateResult{MatchedCount: 1}, nil
 		},
 	}
 	ua := &fakeSetEmailUserAuth{
@@ -108,7 +113,7 @@ func TestSetEmail_UpdatesBothCollections(t *testing.T) {
 		},
 		updateFn: func(_ context.Context, data *model.UserAuth) (*mongo.UpdateResult, error) {
 			authEmail = data.Email
-			return &mongo.UpdateResult{}, nil
+			return &mongo.UpdateResult{MatchedCount: 1}, nil
 		},
 	}
 	l := NewSetEmailLogic(context.Background(), newSetEmailSvc(ui, ua))
@@ -137,7 +142,14 @@ func TestSetEmail_RollsBackUserAuthOnUserInfoFail(t *testing.T) {
 		},
 		updateFn: func(_ context.Context, data *model.UserAuth) (*mongo.UpdateResult, error) {
 			authUpdates = append(authUpdates, data.Email)
-			return &mongo.UpdateResult{}, nil
+			return &mongo.UpdateResult{MatchedCount: 1}, nil
+		},
+		rollbackFn: func(_ context.Context, id primitive.ObjectID, expected, email string) (*mongo.UpdateResult, error) {
+			if id != uid || expected != "new@qq.com" {
+				t.Fatalf("wrong rollback filter: %s, %s", id, expected)
+			}
+			authUpdates = append(authUpdates, email)
+			return &mongo.UpdateResult{MatchedCount: 1}, nil
 		},
 	}
 	l := NewSetEmailLogic(context.Background(), newSetEmailSvc(ui, ua))
@@ -205,5 +217,51 @@ func TestRegister_UserAuthDuplicateRollsBackAndReturnsRegistered(t *testing.T) {
 	}
 	if !deleted {
 		t.Fatal("userinfo must be rolled back on userauth duplicate key")
+	}
+}
+
+func TestSetEmail_UnmatchedAndConcurrentRollback(t *testing.T) {
+	for _, concurrent := range []bool{false, true} {
+		ctx, cancel := context.WithCancel(context.Background())
+		uid := primitive.NewObjectID()
+		current := "old@qq.com"
+		want := current
+		rolledBack := false
+		ui := &fakeSetEmailUserInfo{
+			findByEmailFn: func(context.Context, string) (*model.UserInfo, error) { return nil, model.ErrNotFound },
+			updateEmailFn: func(context.Context, primitive.ObjectID, string) (*mongo.UpdateResult, error) {
+				cancel()
+				if concurrent {
+					current, want = "later@qq.com", "later@qq.com"
+				}
+				return &mongo.UpdateResult{}, nil
+			},
+		}
+		ua := &fakeSetEmailUserAuth{
+			findByUserIDFn: func(context.Context, primitive.ObjectID) (*model.UserAuth, error) {
+				return &model.UserAuth{Email: current}, nil
+			},
+			updateFn: func(_ context.Context, data *model.UserAuth) (*mongo.UpdateResult, error) {
+				current = data.Email
+				return &mongo.UpdateResult{MatchedCount: 1}, nil
+			},
+			rollbackFn: func(ctx context.Context, id primitive.ObjectID, expected, old string) (*mongo.UpdateResult, error) {
+				assertRollbackContext(t, ctx)
+				rolledBack = true
+				if id != uid || expected != "new@qq.com" || old != "old@qq.com" {
+					t.Fatalf("unexpected rollback %s %s %s", id, expected, old)
+				}
+				if current != expected {
+					return &mongo.UpdateResult{}, nil
+				}
+				current = old
+				return &mongo.UpdateResult{MatchedCount: 1}, nil
+			},
+		}
+		_, err := NewSetEmailLogic(ctx, newSetEmailSvc(ui, ua)).SetEmail(&pb.SetEmailReq{UserId: uid.Hex(), Email: "new@QQ.COM"})
+		cancel()
+		if !errors.Is(err, model.ErrNotFound) || !rolledBack || current != want {
+			t.Fatalf("concurrent=%v: err=%v, rollback=%v, email=%s", concurrent, err, rolledBack, current)
+		}
 	}
 }

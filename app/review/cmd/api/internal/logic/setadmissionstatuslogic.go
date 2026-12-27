@@ -5,7 +5,6 @@ import (
 	"MuXiFresh-Be-2.0/app/review/cmd/api/internal/types"
 	"MuXiFresh-Be-2.0/app/schedule/model"
 	pb2 "MuXiFresh-Be-2.0/app/user/cmd/rpc/user/pb"
-	externalModel "MuXiFresh-Be-2.0/app/userauth/model"
 	"MuXiFresh-Be-2.0/common/ctxData"
 	"MuXiFresh-Be-2.0/common/globalKey"
 	"context"
@@ -62,10 +61,7 @@ func (l *SetAdmissionStatusLogic) SetAdmissionStatus(req *types.SetAdmissionStat
 			return nil, err
 		}
 		if userInfo.UserType != globalKey.SuperAdmin && userInfo.UserType != globalKey.Admin {
-			_, err = l.svcCtx.UserInfoModel.Update(l.ctx, &externalModel.UserInfo{
-				ID:       schedule.UserID,
-				UserType: globalKey.Normal,
-			})
+			_, err = l.svcCtx.UserInfoModel.UpdateUserTypeByID(l.ctx, schedule.UserID, globalKey.Normal)
 			if err != nil {
 				return nil, err
 			}

@@ -6,6 +6,8 @@ import (
 	"MuXiFresh-Be-2.0/common/tool"
 	"MuXiFresh-Be-2.0/common/xerr"
 	"context"
+	"errors"
+	"go.mongodb.org/mongo-driver/bson/primitive"
 	"time"
 
 	"MuXiFresh-Be-2.0/app/userauth/cmd/rpc/accountCenter/internal/svc"
@@ -52,22 +54,40 @@ func (l *RegisterLogic) Register(in *pb.RegisterDataReq) (*pb.RegisterDataResp, 
 		UpdateAt:   time.Now(),
 		CreateAt:   time.Now(),
 	}); err != nil {
-		// 邮箱唯一冲突：userinfo 插入成功但 userauth 已存在同邮箱，回滚本次 userinfo；
-		// 两者同为重复键结果，返回"已注册"，不能让它留下孤儿 userinfo。
-		if model.IsDuplicateKey(err) {
-			if _, delErr := l.svcCtx.UserInfoClient.Delete(l.ctx, userInfo.ID.Hex()); delErr != nil {
-				logx.WithContext(l.ctx).Errorf("register rollback userinfo %s failed: %v", userInfo.ID.Hex(), delErr)
-			}
+		duplicate := model.IsDuplicateKey(err)
+		l.rollbackRegistration(userInfo.ID, duplicate)
+		if duplicate {
 			return nil, xerr.NewErrCode(xerr.EMAIL_REGISTERED_ERROR)
-		}
-		// 补偿：UserAuth 写入失败时回滚已插入的 userinfo，避免孤儿 userInfo
-		// （注册两步写无事务，DB 抖动时 UserAuth 失败会留下无 auth 的 userinfo）
-		if _, delErr := l.svcCtx.UserInfoClient.Delete(l.ctx, userInfo.ID.Hex()); delErr != nil {
-			logx.WithContext(l.ctx).Errorf("register rollback userinfo %s failed: %v", userInfo.ID.Hex(), delErr)
 		}
 		return nil, err
 	}
 	return &pb.RegisterDataResp{
 		ID: userInfo.ID.String()[10:34],
 	}, nil
+}
+
+// 超时等错误不能证明 Insert 未落库。先按本次生成的用户 ID 查证，
+// 确认没有登录记录或已成功清理后，才可删除 userinfo。
+func (l *RegisterLogic) rollbackRegistration(uid primitive.ObjectID, duplicate bool) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(l.ctx), 5*time.Second)
+	defer cancel()
+	if !duplicate {
+		auth, err := l.svcCtx.UserAuthClient.FindOneByUserId(ctx, uid)
+		switch {
+		case errors.Is(err, model.ErrNotFound):
+			// 确认未写入，直接清理 userinfo。
+		case err != nil:
+			l.Errorf("register rollback lookup userauth for %s failed, keeping userinfo: %v", uid.Hex(), err)
+			return
+		default:
+			n, err := l.svcCtx.UserAuthClient.Delete(ctx, auth.ID.Hex())
+			if err != nil || n != 1 {
+				l.Errorf("register rollback userauth %s failed, keeping userinfo %s: deleted=%d err=%v", auth.ID.Hex(), uid.Hex(), n, err)
+				return
+			}
+		}
+	}
+	if _, err := l.svcCtx.UserInfoClient.Delete(ctx, uid.Hex()); err != nil {
+		l.Errorf("register rollback userinfo %s failed: %v", uid.Hex(), err)
+	}
 }

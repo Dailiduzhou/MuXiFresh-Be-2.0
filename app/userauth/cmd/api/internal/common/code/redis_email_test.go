@@ -1,6 +1,8 @@
 package code
 
 import (
+	"context"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -374,5 +376,46 @@ func TestRestoreEmailCodeFailsAfterOriginalDeadline(t *testing.T) {
 	}
 	if VerifyEmailCode(prefix, email, "ABCDEF") {
 		t.Fatal("an expired code must never be revived")
+	}
+}
+
+func TestReserveEmailSendAtomicAndLateRefund(t *testing.T) {
+	server := withMiniredis(t)
+	ctx := context.Background()
+	const email = "user@example.com"
+	var wg sync.WaitGroup
+	accepted := make(chan string, 20)
+	for i := 0; i < 20; i++ {
+		wg.Add(1)
+		go func(id string) {
+			defer wg.Done()
+			ok, err := ReserveEmailSend(ctx, email, id)
+			if err != nil {
+				t.Error(err)
+			} else if ok {
+				accepted <- id
+			}
+		}(strconv.Itoa(i))
+	}
+	wg.Wait()
+	close(accepted)
+	if len(accepted) != 1 {
+		t.Fatalf("accepted %d concurrent sends", len(accepted))
+	}
+	old := <-accepted
+	server.FastForward(time.Minute)
+	if ok, err := ReserveEmailSend(ctx, email, "new"); err != nil || !ok {
+		t.Fatalf("second send: %v %v", ok, err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := RefundEmailSend(ctx, email, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if ok, err := ReserveEmailSend(ctx, email, "third"); err != nil || ok {
+		t.Fatalf("late refund bypassed cooldown: %v %v", ok, err)
+	}
+	if err := RefundEmailSend(ctx, email, "new"); err != nil || len(server.Keys()) != 0 {
+		t.Fatalf("quota did not clear: %v %v", err, server.Keys())
 	}
 }

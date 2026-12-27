@@ -2,7 +2,6 @@ package logic
 
 import (
 	"MuXiFresh-Be-2.0/app/schedule/model"
-	userauthModel "MuXiFresh-Be-2.0/app/userauth/model"
 	"context"
 	"errors"
 	"go.mongodb.org/mongo-driver/bson/primitive"
@@ -55,10 +54,7 @@ func (l *CreateLogic) Create(in *pb.CreateReq) (*pb.CreateResp, error) {
 	if err != nil {
 		return nil, err
 	}
-	_, err = l.svcCtx.UserInfoClient.Update(l.ctx, &userauthModel.UserInfo{
-		ID:         uid,
-		ScheduleID: sid,
-	})
+	_, err = l.svcCtx.UserInfoClient.UpdateScheduleByID(l.ctx, uid, sid)
 	if err != nil {
 		return nil, err
 	}

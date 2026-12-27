@@ -1,12 +1,10 @@
 package logic
 
 import (
-	"MuXiFresh-Be-2.0/app/userauth/model"
 	"MuXiFresh-Be-2.0/common/tool"
 	"context"
 	"errors"
 	"go.mongodb.org/mongo-driver/bson/primitive"
-	"time"
 
 	"MuXiFresh-Be-2.0/app/userauth/cmd/rpc/accountCenter/internal/svc"
 	"MuXiFresh-Be-2.0/app/userauth/cmd/rpc/accountCenter/pb"
@@ -44,11 +42,7 @@ func (l *SetStudentIDLogic) SetStudentID(in *pb.SetStudentIDReq) (*pb.SetStudent
 	if err != nil {
 		return nil, err
 	}
-	_, err = l.svcCtx.UserInfoClient.Update(l.ctx, &model.UserInfo{
-		ID:        uid,
-		StudentID: in.StudentID,
-		UpdateAt:  time.Now(),
-	})
+	_, err = l.svcCtx.UserInfoClient.UpdateStudentID(l.ctx, uid, in.StudentID)
 	if err != nil {
 		return nil, err
 	}

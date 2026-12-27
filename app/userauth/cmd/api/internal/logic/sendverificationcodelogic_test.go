@@ -97,3 +97,96 @@ func TestSendVerificationCodeKeepsCodeWhenEnqueued(t *testing.T) {
 		t.Fatal("message was not delivered")
 	}
 }
+
+func TestSendVerificationCodeInvalidType(t *testing.T) {
+	// nil 队列能确保非法请求从未触达入队逻辑。
+	logic, server := newSendVerificationCodeLogic(t, nil)
+	for _, typ := range []string{"", "captcha", "REGISTER", "register ", "used:register"} {
+		_, err := logic.SendVerificationCode(&types.SendEmailCodeReq{Email: "valid@example.com", Type: typ})
+		var ce *xerr.CodeError
+		if !errors.As(err, &ce) || ce.GetErrCode() != xerr.REUQEST_PARAM_ERROR || len(server.Keys()) != 0 {
+			t.Fatalf("type=%q: err=%v keys=%v", typ, err, server.Keys())
+		}
+	}
+}
+
+func TestSendVerificationCodeQuota(t *testing.T) {
+	queue := mailer.NewWithSender(32, 1, func(string, string, string, int) error { return nil })
+	t.Cleanup(queue.Close)
+	logic, server := newSendVerificationCodeLogic(t, queue)
+	send := func(typ, email string, limited bool) {
+		t.Helper()
+		_, err := logic.SendVerificationCode(&types.SendEmailCodeReq{Email: email, Type: typ})
+		var ce *xerr.CodeError
+		if limited {
+			if !errors.As(err, &ce) || ce.GetErrCode() != xerr.TOO_MANY_REQUESTS_ERROR || ce.GetErrMsg() != "验证码发送过于频繁，请稍后再试" {
+				t.Fatalf("expected rate limit, got %v", err)
+			}
+		} else if err != nil {
+			t.Fatal(err)
+		}
+	}
+	const email = "user@example.com"
+	send(globalKey.Register, " user@EXAMPLE.COM ", false)
+	send(globalKey.SetEmail, email, true)
+	send(globalKey.SetPassword, "other@example.com", false)
+	server.FastForward(59 * time.Second)
+	send(globalKey.SetPassword, email, true)
+	if server.Exists(globalKey.SetPassword+email) || server.Exists(globalKey.SetEmail+email) {
+		t.Fatal("blocked request wrote a code")
+	}
+	server.FastForward(time.Second)
+	for i := 1; i < 10; i++ {
+		send(globalKey.SetEmail, email, false)
+		server.FastForward(time.Minute)
+	}
+	send(globalKey.Register, email, true)
+	server.FastForward(50 * time.Minute)
+	send(globalKey.Register, email, false)
+}
+
+func TestSendVerificationCodeRefundAllowsRetry(t *testing.T) {
+	for _, closed := range []bool{true, false} {
+		queue := mailer.NewWithSender(2, 1, func(string, string, string, int) error { return nil })
+		t.Cleanup(queue.Close)
+		logic, server := newSendVerificationCodeLogic(t, queue)
+		req := &types.SendEmailCodeReq{Email: "user@example.com", Type: globalKey.SetPassword}
+		if closed {
+			queue.Close()
+		} else {
+			// 让 SETEX 拒绝写入，配额脚本仍正常执行。
+			code.EmailCodeExpired = 0
+		}
+		_, err := logic.SendVerificationCode(req)
+		code.EmailCodeExpired = 10
+		if err == nil || len(server.Keys()) != 0 {
+			t.Fatalf("closed=%v err=%v keys=%v", closed, err, server.Keys())
+		}
+		if closed {
+			logic.svcCtx.Mailer = mailer.NewWithSender(1, 1, func(string, string, string, int) error { return nil })
+			t.Cleanup(logic.svcCtx.Mailer.Close)
+		}
+		if _, err := logic.SendVerificationCode(req); err != nil {
+			t.Fatalf("immediate retry failed: %v", err)
+		}
+	}
+}
+
+func TestSendVerificationCodeRollbackAfterCancellation(t *testing.T) {
+	logic, server := newSendVerificationCodeLogic(t, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	logic.ctx = ctx
+	const email = "user@example.com"
+	if ok, err := code.ReserveEmailSend(ctx, email, "request"); err != nil || !ok {
+		t.Fatalf("reserve: %v %v", ok, err)
+	}
+	if err := code.SetEmailCode(globalKey.Register, email, "ABC123"); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	logic.rollback(email, globalKey.Register, "ABC123", "request")
+	if len(server.Keys()) != 0 {
+		t.Fatalf("rollback left keys: %v", server.Keys())
+	}
+}

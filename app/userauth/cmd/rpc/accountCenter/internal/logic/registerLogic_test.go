@@ -3,6 +3,7 @@ package logic
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"MuXiFresh-Be-2.0/app/userauth/cmd/rpc/accountCenter/internal/config"
@@ -30,10 +31,23 @@ func (f *fakeRegisterUserInfoModel) Delete(ctx context.Context, id string) (int6
 type fakeRegisterUserAuthModel struct {
 	model.UserAuthModel
 	insertFn func(ctx context.Context, data *model.UserAuth) error
+	findFn   func(context.Context, primitive.ObjectID) (*model.UserAuth, error)
+	deleteFn func(context.Context, string) (int64, error)
 }
 
 func (f *fakeRegisterUserAuthModel) Insert(ctx context.Context, data *model.UserAuth) error {
 	return f.insertFn(ctx, data)
+}
+
+func (f *fakeRegisterUserAuthModel) FindOneByUserId(ctx context.Context, id primitive.ObjectID) (*model.UserAuth, error) {
+	if f.findFn == nil {
+		return nil, model.ErrNotFound
+	}
+	return f.findFn(ctx, id)
+}
+
+func (f *fakeRegisterUserAuthModel) Delete(ctx context.Context, id string) (int64, error) {
+	return f.deleteFn(ctx, id)
 }
 
 func TestRegister_RollsBackUserInfoOnUserAuthFail(t *testing.T) {
@@ -159,5 +173,67 @@ func TestRegister_SuccessNoRollback(t *testing.T) {
 	}
 	if resp == nil || resp.ID == "" {
 		t.Fatal("successful register should return userinfo ID")
+	}
+}
+
+func assertRollbackContext(t *testing.T, ctx context.Context) {
+	t.Helper()
+	if _, ok := ctx.Deadline(); !ok || ctx.Err() != nil {
+		t.Fatalf("expected live rollback context with deadline: %v", ctx)
+	}
+}
+
+func TestRegister_CanceledInsertCompensation(t *testing.T) {
+	for _, tc := range []struct {
+		name                            string
+		insertErr, lookupErr, deleteErr error
+		want                            string
+	}{
+		{"明确冲突", duplicateKeyErr(), nil, nil, "info"},
+		{"确认不存在", context.DeadlineExceeded, model.ErrNotFound, nil, "lookup info"},
+		{"实际已落库", context.DeadlineExceeded, nil, nil, "lookup auth info"},
+		{"无法确认", context.DeadlineExceeded, errors.New("offline"), nil, "lookup"},
+		{"清理失败", context.DeadlineExceeded, nil, errors.New("offline"), "lookup auth"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			uid, aid := primitive.NewObjectID(), primitive.NewObjectID()
+			var calls []string
+			ui := &fakeRegisterUserInfoModel{
+				insertFn: func(_ context.Context, data *model.UserInfo) error { data.ID = uid; return nil },
+				deleteFn: func(ctx context.Context, id string) (int64, error) {
+					assertRollbackContext(t, ctx)
+					if id != uid.Hex() {
+						t.Fatal(id)
+					}
+					calls = append(calls, "info")
+					return 1, nil
+				},
+			}
+			ua := &fakeRegisterUserAuthModel{
+				insertFn: func(context.Context, *model.UserAuth) error { cancel(); return tc.insertErr },
+				findFn: func(ctx context.Context, id primitive.ObjectID) (*model.UserAuth, error) {
+					assertRollbackContext(t, ctx)
+					if id != uid {
+						t.Fatal(id)
+					}
+					calls = append(calls, "lookup")
+					return &model.UserAuth{ID: aid, UserInfoID: uid}, tc.lookupErr
+				},
+				deleteFn: func(ctx context.Context, id string) (int64, error) {
+					assertRollbackContext(t, ctx)
+					if id != aid.Hex() {
+						t.Fatal(id)
+					}
+					calls = append(calls, "auth")
+					return 1, tc.deleteErr
+				},
+			}
+			_, err := NewRegisterLogic(ctx, &svc.ServiceContext{UserInfoClient: ui, UserAuthClient: ua}).Register(&pb.RegisterDataReq{Email: "new@qq.com"})
+			if err == nil || strings.Join(calls, " ") != tc.want {
+				t.Fatalf("calls=%q, want %q, err=%v", calls, tc.want, err)
+			}
+		})
 	}
 }

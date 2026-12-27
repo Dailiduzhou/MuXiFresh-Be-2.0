@@ -45,7 +45,7 @@ func (l *SetUserInfoLogic) SetUserInfo(in *pb.SetUserInfoReq) (*pb.SetUserInfoRe
 	if in.NickName != globalKey.NULL {
 		userInfo.NickName = in.NickName
 	}
-	_, err = l.svcCtx.UserInfoModel.Update(l.ctx, userInfo)
+	_, err = l.svcCtx.UserInfoModel.UpdateProfileByID(l.ctx, userInfo)
 	if err != nil {
 		return nil, err
 	}

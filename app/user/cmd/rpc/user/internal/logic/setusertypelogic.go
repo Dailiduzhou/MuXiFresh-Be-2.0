@@ -3,7 +3,6 @@ package logic
 import (
 	"MuXiFresh-Be-2.0/app/user/cmd/rpc/user/internal/svc"
 	"MuXiFresh-Be-2.0/app/user/cmd/rpc/user/pb"
-	"MuXiFresh-Be-2.0/app/userauth/model"
 	"MuXiFresh-Be-2.0/common/tool"
 	"context"
 	"fmt"
@@ -27,10 +26,7 @@ func NewSetUserTypeLogic(ctx context.Context, svcCtx *svc.ServiceContext) *SetUs
 
 func (l *SetUserTypeLogic) SetUserType(in *pb.SetUserTypeReq) (*pb.SetUserTypeResp, error) {
 
-	update, err := l.svcCtx.UserInfoModel.UpdateByEmail(l.ctx, &model.UserInfo{
-		Email:    tool.NormalizeEmail(in.Email),
-		UserType: in.UserType,
-	})
+	update, err := l.svcCtx.UserInfoModel.UpdateUserTypeByEmail(l.ctx, tool.NormalizeEmail(in.Email), in.UserType)
 
 	if err != nil {
 		return nil, err

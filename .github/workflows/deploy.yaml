@@ -1,6 +1,13 @@
 name: Build and Deploy
 
 on:
+  workflow_dispatch:
+    inputs:
+      services:
+        description: 'all 或以逗号分隔的服务名，如 form,review'
+        required: true
+        default: all
+        type: string
   push:
     branches:
       - main
@@ -18,6 +25,7 @@ on:
       - 'go.mod'
       - 'go.sum'
       - '.github/workflows/deploy.yaml'
+      - 'deploy/script/select-services.go'
 
 permissions:
   contents: read
@@ -31,7 +39,10 @@ concurrency:
 
 jobs:
   changes:
-    if: github.repository == 'Muxi-X/MuXiFresh-Be-2.0'
+    if: github.repository == 'Muxi-X/MuXiFresh-Be-2.0' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-latest
     outputs:
       services: ${{ steps.services.outputs.services }}
@@ -43,51 +54,39 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
       - name: Select services
         id: services
         env:
+          GH_TOKEN: ${{ github.token }}
           BEFORE_SHA: ${{ github.event.before }}
+          REQUESTED_SERVICES: ${{ inputs.services }}
         run: |
           set -euo pipefail
 
-          all_services=(
-            form
-            gateway
-            intro
-            review
-            schedule
-            task
-            test
-            user
-            userauth
-          )
+          reachable() {
+            [[ "$1" =~ ^[0-9a-f]{40}$ ]] && git merge-base --is-ancestor "$1" "$GITHUB_SHA" 2>/dev/null
+          }
 
-          if [[ "$BEFORE_SHA" =~ ^0+$ ]] || ! git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
-            changed_files="$(git ls-tree -r --name-only "$GITHUB_SHA")"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            services_json="$(go run ./deploy/script/select-services.go -services="${REQUESTED_SERVICES:-all}")"
           else
-            changed_files="$(git diff --name-only "$BEFORE_SHA" "$GITHUB_SHA")"
-          fi
-
-          deploy_all=false
-          while IFS= read -r file; do
-            case "$file" in
-              common/*|go.mod|go.sum|.github/workflows/deploy.yaml)
-                deploy_all=true
-                ;;
-            esac
-          done <<< "$changed_files"
-
-          selected_services=()
-          for service in "${all_services[@]}"; do
-            if [[ "$deploy_all" == true ]] || grep -q "^app/${service}/" <<< "$changed_files"; then
-              selected_services+=("$service")
+            # 手动补发可能只包含部分服务，不能将其当作全部变更均已部署的基线。
+            base="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/deploy.yaml/runs?branch=main&event=push&status=success&per_page=1" \
+              --jq '.workflow_runs[0].head_sha // empty')" || base=""
+            if ! reachable "$base"; then
+              base="$BEFORE_SHA"
             fi
-          done
-
-          if ((${#selected_services[@]} == 0)); then
-            services_json='[]'
-          else
-            services_json="$(printf '%s\n' "${selected_services[@]}" | jq -R . | jq -sc .)"
+            if reachable "$base"; then
+              services_json="$(git diff --name-only --no-renames -z "$base" "$GITHUB_SHA" | go run ./deploy/script/select-services.go)"
+            else
+              services_json="$(go run ./deploy/script/select-services.go -services=all)"
+            fi
           fi
           echo "services=$services_json" >> "$GITHUB_OUTPUT"
 

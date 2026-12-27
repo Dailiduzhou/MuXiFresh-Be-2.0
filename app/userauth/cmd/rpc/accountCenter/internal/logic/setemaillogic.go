@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"go.mongodb.org/mongo-driver/bson/primitive"
+	"time"
 
 	"github.com/zeromicro/go-zero/core/logx"
 )
@@ -48,24 +49,31 @@ func (l *SetEmailLogic) SetEmail(in *pb.SetEmailReq) (*pb.SetEmailResp, error) {
 		return nil, err
 	}
 
-	if _, err = l.svcCtx.UserAuthClient.UpdateByUserId(l.ctx, &model.UserAuth{
+	res, err := l.svcCtx.UserAuthClient.UpdateByUserId(l.ctx, &model.UserAuth{
 		Email:      email,
 		UserInfoID: uid,
-	}); err != nil {
+	})
+	if err != nil {
 		if model.IsDuplicateKey(err) {
 			return nil, errors.New("邮箱已被占用")
 		}
 		return nil, err
 	}
 
-	// 只定向更新 email，避免整文档 $set 把 TestResult 等零值字段写回（数据丢失）。
-	if _, err = l.svcCtx.UserInfoClient.UpdateEmailByID(l.ctx, uid, email); err != nil {
-		// 补偿：userinfo 写入失败时把 userauth 的邮箱回滚为旧值，避免两集合不一致。
-		if _, rbErr := l.svcCtx.UserAuthClient.UpdateByUserId(l.ctx, &model.UserAuth{
-			Email:      old.Email,
-			UserInfoID: uid,
-		}); rbErr != nil {
-			logx.WithContext(l.ctx).Errorf("setemail rollback userauth %s failed: %v", uid.Hex(), rbErr)
+	if res.MatchedCount == 0 {
+		return nil, model.ErrNotFound
+	}
+
+	res, err = l.svcCtx.UserInfoClient.UpdateEmailByID(l.ctx, uid, email)
+	if err == nil && res.MatchedCount == 0 {
+		err = model.ErrNotFound
+	}
+	if err != nil {
+		// 其他请求可能已再次改绑，只有邮箱仍是本次写入值时才能回滚。
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(l.ctx), 5*time.Second)
+		defer cancel()
+		if _, rbErr := l.svcCtx.UserAuthClient.UpdateEmailByUserIDIfMatch(ctx, uid, email, old.Email); rbErr != nil {
+			l.Errorf("setemail rollback userauth %s failed: %v", uid.Hex(), rbErr)
 		}
 		// 并发下另一账号已占用该邮箱：与 userauth 分支一致，返回友好错误而非
 		// 泄露索引名/E11000 细节的原始驱动错误。

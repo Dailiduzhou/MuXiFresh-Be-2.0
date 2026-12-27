@@ -49,8 +49,8 @@ func (f *fakeUserInfoModel) FindOne(ctx context.Context, id string) (*usermodel.
 	return f.findOneFn(ctx, id)
 }
 
-func (f *fakeUserInfoModel) Update(ctx context.Context, data *usermodel.UserInfo) (*mongo.UpdateResult, error) {
-	return f.updateFn(ctx, data)
+func (f *fakeUserInfoModel) UpdateScheduleByID(ctx context.Context, id, sid primitive.ObjectID) (*mongo.UpdateResult, error) {
+	return f.updateFn(ctx, &usermodel.UserInfo{ID: id, ScheduleID: sid})
 }
 
 func ctxWithCaller(uid string) context.Context {

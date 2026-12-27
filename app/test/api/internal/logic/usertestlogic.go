@@ -8,7 +8,6 @@ import (
 	"go.mongodb.org/mongo-driver/bson/primitive"
 	"strconv"
 	"strings"
-	"time"
 
 	"MuXiFresh-Be-2.0/app/test/api/internal/svc"
 	"MuXiFresh-Be-2.0/app/test/api/internal/types"
@@ -42,7 +41,7 @@ func (l *UserTestLogic) UserTest(req *types.TestReq) (resp *types.TestResp, err 
 
 	score, c := Exam(req.Choice)
 
-	_, err = l.svcCtx.UserInfoClient.Update(l.ctx, &model.UserInfo{
+	_, err = l.svcCtx.UserInfoClient.UpdateTestByID(l.ctx, &model.UserInfo{
 		ID:         uid,
 		TestChoice: c,
 		TestResult: struct {
@@ -62,7 +61,7 @@ func (l *UserTestLogic) UserTest(req *types.TestReq) (resp *types.TestResp, err 
 			score[6],
 			score[2],
 		},
-		UpdateAt: time.Now()})
+	})
 	if err != nil {
 		return nil, err
 	}

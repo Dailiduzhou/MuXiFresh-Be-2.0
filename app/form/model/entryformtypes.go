@@ -22,6 +22,8 @@ type EntryForm struct {
 	Knowledge     string `bson:"knowledge,omitempty" json:"knowledge,omitempty"`
 	SelfIntro     string `bson:"selfIntro,omitempty" json:"selfIntro,omitempty"`
 	ExtraQuestion string `bson:"extraQuestion,omitempty" json:"extraQuestion,omitempty"`
+	// SubmitRev 只在提交或复用表单时递增，与面评版本独立。
+	SubmitRev int64 `bson:"submit_rev,omitempty" json:"-"`
 	// InterviewComment 是管理员填写的面评 markdown 正文。仅审阅侧读写，
 	// 不进入候选人可见的报名表响应（见 form/rpc CheckForm）。
 	InterviewComment string `bson:"interviewComment,omitempty" json:"interviewComment,omitempty"`
