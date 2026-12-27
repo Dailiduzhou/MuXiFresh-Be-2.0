@@ -3,8 +3,10 @@ package logic
 import (
 	"context"
 
+	formmodel "MuXiFresh-Be-2.0/app/form/model"
 	"MuXiFresh-Be-2.0/app/task/cmd/rpc/submission/internal/svc"
 	"MuXiFresh-Be-2.0/app/task/cmd/rpc/submission/pb"
+
 	"github.com/zeromicro/go-zero/core/logx"
 )
 
@@ -30,21 +32,24 @@ func (l *GetAllSubmissionStatusLogic) GetAllSubmissionStatus(in *pb.GetAllSubmis
 	}
 	var completions []*pb.Completion
 	for _, submission := range submissions {
-		userId := submission.UserId.String()[10:34]
-
-		entryForm, err := l.svcCtx.EntryFormModel.FindOneByUserId(l.ctx, userId)
-		if err != nil {
-			return nil, err
-		}
+		userId := submission.UserId.Hex()
 		userInfo, err := l.svcCtx.UserInfoModel.FindOne(l.ctx, userId)
 		if err != nil {
 			return nil, err
 		}
 
+		entryForm, err := formmodel.OptionalEntryForm(l.ctx, l.svcCtx.EntryFormModel, userInfo.EntryFormID)
+		if err != nil {
+			return nil, err
+		}
+		avatar := entryForm.Avatar
+		if avatar == "" {
+			avatar = userInfo.Avatar
+		}
 		completions = append(completions, &pb.Completion{
-			UserId:  entryForm.UserId.String()[10:34],
+			UserId:  userId,
 			Name:    userInfo.Name,
-			Avatar:  entryForm.Avatar,
+			Avatar:  avatar,
 			Email:   userInfo.Email,
 			Grade:   entryForm.Grade,
 			School:  userInfo.School,
