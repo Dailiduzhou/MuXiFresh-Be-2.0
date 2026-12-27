@@ -1,11 +1,13 @@
 package proxy
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strconv"
 	"testing"
+	"time"
 
 	"MuXiFresh-Be-2.0/app/gateway/internal/config"
 )
@@ -82,5 +84,30 @@ func TestProxyReturnsBadGatewayWhenUpstreamDown(t *testing.T) {
 	p.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://example.com/api/v2/auth/login", nil))
 	if rec.Code != http.StatusBadGateway {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusBadGateway)
+	}
+}
+
+func TestResponseHeaderTimeout(t *testing.T) {
+	started := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { close(started); <-r.Context().Done() }))
+	defer server.Close()
+	u, _ := url.Parse(server.URL)
+	port, _ := strconv.Atoi(u.Port())
+	set, err := newSet([]config.Upstream{{Name: "slow", Host: u.Hostname(), Port: port}}, 100*time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, _ := set.Get("slow")
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	w := httptest.NewRecorder()
+	p.ServeHTTP(w, httptest.NewRequest("GET", "/", nil).WithContext(ctx))
+	select {
+	case <-started:
+	default:
+		t.Fatal("upstream never received request")
+	}
+	if w.Code != http.StatusBadGateway || ctx.Err() != nil {
+		t.Fatal(w.Code, ctx.Err())
 	}
 }
