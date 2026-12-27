@@ -1,46 +1,69 @@
 package tool
 
 import (
-	"fmt"
-	"github.com/anaskhan96/soup"
+	"context"
+	"io"
 	"net/http"
 	"net/http/cookiejar"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/anaskhan96/soup"
 )
 
-func CCNULogin(studentID string, password string) bool {
-	htmlBody, err := soup.Get("https://account.ccnu.edu.cn/cas/login?service=http%3A%2F%2Fone.ccnu.edu.cn%2Fcas%2Flogin_portal")
+func CCNULogin(sid, password string) bool {
+	return CCNULoginWithContext(context.Background(), sid, password)
+}
+
+func CCNULoginWithContext(ctx context.Context, sid, password string) bool {
+	return ccnuLogin(ctx, "https://account.ccnu.edu.cn", sid, password)
+}
+
+func ccnuLogin(ctx context.Context, origin, sid, password string) bool {
+	jar, err := cookiejar.New(nil)
 	if err != nil {
 		return false
 	}
-	js, st, ok := parseCasLogin(htmlBody)
+	client := &http.Client{Jar: jar, Timeout: 5 * time.Second}
+	const query = "?service=http%3A%2F%2Fone.ccnu.edu.cn%2Fcas%2Flogin_portal"
+	login := origin + "/cas/login"
+	get, err := http.NewRequestWithContext(ctx, http.MethodGet, login+query, nil)
+	if err != nil {
+		return false
+	}
+	page, err := client.Do(get)
+	if err != nil {
+		return false
+	}
+	defer page.Body.Close()
+	if page.StatusCode != http.StatusOK {
+		return false
+	}
+	html, err := io.ReadAll(io.LimitReader(page.Body, 2<<20))
+	if err != nil {
+		return false
+	}
+	js, lt, ok := parseCasLogin(string(html))
 	if !ok {
 		return false
 	}
-	jar, _ := cookiejar.New(&cookiejar.Options{})
-
-	client := &http.Client{
-		Jar:     jar,
-		Timeout: 5 * time.Second,
-	}
-
-	url := fmt.Sprintf("https://account.ccnu.edu.cn/cas/login;jsessionid=%v?service=http", js) + "%3A%2F%2Fone.ccnu.edu.cn%2Fcas%2Flogin_portal"
-	text := fmt.Sprintf("username=%v&password=%v&lt=%v&execution=e1s1&_eventId=submit&submit=", studentID, password, st) + "%E7%99%BB%E5%BD%95"
-	body := strings.NewReader(text)
-	req, _ := http.NewRequest("POST", url, body)
-	req.Header.Set("Cookie", "JSESSIONID="+js)
-	req.Header.Set("Host", "account.ccnu.edu.cn")
-	req.Header.Set("Origin", "https://account.ccnu.edu.cn")
-	req.Header.Set("Referer", "https://account.ccnu.edu.cn/cas/login?service=http%3A%2F%2Fone.ccnu.edu.cn%2Fcas%2Flogin_portal")
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	resp, err := client.Do(req)
+	form := url.Values{"username": {sid}, "password": {password}, "lt": {lt}, "execution": {"e1s1"}, "_eventId": {"submit"}, "submit": {"登录"}}
+	post, err := http.NewRequestWithContext(ctx, http.MethodPost, login+";jsessionid="+url.PathEscape(js)+query, strings.NewReader(form.Encode()))
 	if err != nil {
 		return false
 	}
-
-	return len(resp.Cookies()) != 0
+	jar.SetCookies(post.URL, []*http.Cookie{{Name: "JSESSIONID", Value: js, Path: "/cas"}})
+	post.Header.Set("Origin", origin)
+	post.Header.Set("Referer", get.URL.String())
+	post.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := client.Do(post)
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	return resp.StatusCode == http.StatusOK && len(resp.Cookies()) > 0
 }
 
 // jsessionidPattern 从 script src 中提取 jsessionid 值：大小写不敏感，

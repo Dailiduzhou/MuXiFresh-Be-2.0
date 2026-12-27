@@ -1,42 +1,44 @@
 package tool
 
 import (
-	"fmt"
-	"github.com/anaskhan96/soup"
+	"context"
+	"io"
 	"net/http"
-	"net/http/cookiejar"
-	"strings"
+	"net/http/httptest"
 	"testing"
-	"time"
 )
 
 func TestCCNULogin(t *testing.T) {
-	t.Skip("手动调试脚本：依赖真实 CCNU 网络与写死账号，默认跳过")
-	username := "xxx"
-	password := "xxx"
-	resp, _ := soup.Get("https://account.ccnu.edu.cn/cas/login?service=http%3A%2F%2Fone.ccnu.edu.cn%2Fcas%2Flogin_portal")
-	js, st, ok := parseCasLogin(resp)
-	if !ok {
-		t.Fatal("parseCasLogin failed")
+	for _, password := range []string{"ordinary", "a&b=c%20+d"} {
+		t.Run(password, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodGet {
+					http.SetCookie(w, &http.Cookie{Name: "initial", Value: "yes"})
+					io.WriteString(w, `<body id="cas"><script src="/cas/js;jsessionid=SESSION"></script><div class="logo"><input name="lt" value="lt-1"/></div></body>`)
+					return
+				}
+				if _, err := r.Cookie("initial"); err != nil {
+					t.Error(err)
+				}
+				if c, err := r.Cookie("JSESSIONID"); err != nil || c.Value != "SESSION" {
+					t.Error(c, err)
+				}
+				if r.Method != "POST" || r.URL.Path != "/cas/login;jsessionid=SESSION" || r.PostFormValue("username") != "123" || r.PostFormValue("password") != password || r.PostFormValue("lt") != "lt-1" {
+					t.Error("unexpected request")
+				}
+				http.SetCookie(w, &http.Cookie{Name: "authenticated", Value: "yes"})
+			}))
+			defer server.Close()
+			if !ccnuLogin(context.Background(), server.URL, "123", password) {
+				t.Fatal("login failed")
+			}
+		})
 	}
-	jar, _ := cookiejar.New(&cookiejar.Options{})
-
-	client := &http.Client{
-		Jar:     jar,
-		Timeout: 5 * time.Second,
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if CCNULoginWithContext(ctx, "123", "secret") {
+		t.Fatal("cancelled login succeeded")
 	}
-
-	url := fmt.Sprintf("https://account.ccnu.edu.cn/cas/login;jsessionid=%v?service=http", js) + "%3A%2F%2Fone.ccnu.edu.cn%2Fcas%2Flogin_portal"
-	text := fmt.Sprintf("username=%v&password=%v&lt=%v&execution=e1s1&_eventId=submit&submit=", username, password, st) + "%E7%99%BB%E5%BD%95"
-	body := strings.NewReader(text)
-	req, _ := http.NewRequest("POST", url, body)
-	req.Header.Set("Cookie", "JSESSIONID="+js)
-	req.Header.Set("Host", "account.ccnu.edu.cn")
-	req.Header.Set("Origin", "https://account.ccnu.edu.cn")
-	req.Header.Set("Referer", "https://account.ccnu.edu.cn/cas/login?service=http%3A%2F%2Fone.ccnu.edu.cn%2Fcas%2Flogin_portal")
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	res, _ := client.Do(req)
-	fmt.Println(len(res.Cookies()))
 }
 
 func TestParseCasLogin(t *testing.T) {

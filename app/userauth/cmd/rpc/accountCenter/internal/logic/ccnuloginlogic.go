@@ -1,12 +1,12 @@
 package logic
 
 import (
-	"MuXiFresh-Be-2.0/common/tool"
 	"context"
 	"errors"
 
 	"MuXiFresh-Be-2.0/app/userauth/cmd/rpc/accountCenter/internal/svc"
 	"MuXiFresh-Be-2.0/app/userauth/cmd/rpc/accountCenter/pb"
+	"MuXiFresh-Be-2.0/common/tool"
 
 	"github.com/zeromicro/go-zero/core/logx"
 )
@@ -33,7 +33,7 @@ func (l *CcnuLoginLogic) CcnuLogin(in *pb.CcnuLoginReq) (*pb.CcnuLoginResp, erro
 		return nil, errors.New("not bind to email")
 	}
 	//一站式登录
-	if !tool.CCNULogin(in.StudentID, in.Password) {
+	if !tool.CCNULoginWithContext(l.ctx, in.StudentID, in.Password) {
 		return nil, errors.New("student_id or password is wrong")
 	}
 	//返回userinfoID
