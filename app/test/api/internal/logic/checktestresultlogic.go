@@ -1,13 +1,15 @@
 package logic
 
 import (
+	"context"
+	"errors"
+
+	formmodel "MuXiFresh-Be-2.0/app/form/model"
 	"MuXiFresh-Be-2.0/app/test/api/internal/svc"
 	"MuXiFresh-Be-2.0/app/test/api/internal/types"
 	"MuXiFresh-Be-2.0/app/user/cmd/rpc/user/userclient"
 	"MuXiFresh-Be-2.0/common/ctxData"
 	"MuXiFresh-Be-2.0/common/globalKey"
-	"context"
-	"errors"
 
 	"github.com/zeromicro/go-zero/core/logx"
 )
@@ -48,9 +50,7 @@ func (l *CheckTestResultLogic) CheckTestResult(req *types.TestInfoReq) (resp *ty
 		return nil, err
 	}
 
-	formid := userInfo.EntryFormID
-
-	form, err := l.svcCtx.FormClient.FindOne(l.ctx, formid.String()[10:34])
+	form, err := formmodel.OptionalEntryForm(l.ctx, l.svcCtx.FormClient, userInfo.EntryFormID)
 	if err != nil {
 		return nil, err
 	}

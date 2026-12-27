@@ -1,18 +1,17 @@
 package logic
 
 import (
-	"MuXiFresh-Be-2.0/app/test/rpc/testclient"
-	"MuXiFresh-Be-2.0/app/userauth/model"
-	"MuXiFresh-Be-2.0/common/ctxData"
 	"context"
-	"go.mongodb.org/mongo-driver/bson/primitive"
 	"strconv"
 	"strings"
 
 	"MuXiFresh-Be-2.0/app/test/api/internal/svc"
 	"MuXiFresh-Be-2.0/app/test/api/internal/types"
+	"MuXiFresh-Be-2.0/app/userauth/model"
+	"MuXiFresh-Be-2.0/common/ctxData"
 
 	"github.com/zeromicro/go-zero/core/logx"
+	"go.mongodb.org/mongo-driver/bson/primitive"
 )
 
 type UserTestLogic struct {
@@ -41,7 +40,7 @@ func (l *UserTestLogic) UserTest(req *types.TestReq) (resp *types.TestResp, err 
 
 	score, c := Exam(req.Choice)
 
-	_, err = l.svcCtx.UserInfoClient.UpdateTestByID(l.ctx, &model.UserInfo{
+	result, err := l.svcCtx.UserInfoClient.UpdateTestByID(l.ctx, &model.UserInfo{
 		ID:         uid,
 		TestChoice: c,
 		TestResult: struct {
@@ -66,15 +65,10 @@ func (l *UserTestLogic) UserTest(req *types.TestReq) (resp *types.TestResp, err 
 		return nil, err
 	}
 
-	testResp, err := l.svcCtx.TestClient.UserTest(l.ctx, &testclient.TestReq{
-		Token: req.Authorization,
-	})
-	if err != nil {
-		return nil, err
+	if result.MatchedCount == 0 {
+		return nil, model.ErrNotFound
 	}
-	return &types.TestResp{
-		Flag: testResp.Flag,
-	}, nil
+	return &types.TestResp{Flag: true}, nil
 }
 
 func Exam(choice []types.ChoiceItem) ([7]int64, []model.ChoiceItem) {
@@ -127,8 +121,10 @@ func Exam(choice []types.ChoiceItem) ([7]int64, []model.ChoiceItem) {
 		}
 	}
 
-	if len(choice) > len(objectArr) {
-		choice = choice[:len(objectArr)]
+	// 题号从 1 开始。越界题忽略，重复题只保存并计分第一次提交的答案。
+	questions := make(map[int64]Question, len(objectArr))
+	for _, q := range objectArr {
+		questions[int64(q.Number)] = q
 	}
 
 	score := [7]int64{}
@@ -151,16 +147,6 @@ func Exam(choice []types.ChoiceItem) ([7]int64, []model.ChoiceItem) {
 		{TextNumber: 178, TrueAnswer: "A"},
 	}
 
-	for index, answer := range choice {
-		for _, item := range answerTrueB {
-			if item.TextNumber == objectArr[index].TextNumber {
-				if answer.Data == item.TrueAnswer {
-					score[1]++
-				}
-			}
-		}
-	}
-
 	str1 := "3.A 4.A 5.C 8.C 9.C 10.A 13.A 27.C 29.C 30.C 33.A 34.C 35.C 36.A 38.A 51.C 52.A 55.A 58.A 59.C 60.C 61.C 62.C 63.C 64.C 76.C 79.C 80.C 82.C 83.C 84.C 85.C 86.C 88.A 89.C 101.A 104.A 105.A 107.C 108.C 109.A 110.A 111.A 113.A 114.A 126.A 129.A 130.A 131.A 132.A 133.A 134.A 135.C 136.A 139.C 151.C 154.C 155.A 156.A 157.C 158.C 159.C 160.A 161.C 164.A 176.A 179.A 182.A 183.A 184.A 185.A 186.A"
 	arr1 := strings.Split(str1, " ")
 	var answerTrue []struct {
@@ -176,60 +162,42 @@ func Exam(choice []types.ChoiceItem) ([7]int64, []model.ChoiceItem) {
 		}{TextNumber: textNumber, TrueAnswer: temp[1]})
 	}
 
-	for index, answer := range choice {
-		for _, item := range answerTrue {
-			if item.TextNumber == objectArr[index].TextNumber {
-				if answer.Data == "B" {
-					switch objectArr[index].Type {
-					case "A":
-						score[0]++
-					case "B":
-						score[1]++
-					case "C":
-						score[2]++
-					case "F":
-						score[3]++
-					case "G":
-						score[4]++
-					case "H":
-						score[5]++
-					case "L":
-						score[6]++
-					default:
-					}
-				} else if answer.Data == item.TrueAnswer {
-					switch objectArr[index].Type {
-					case "A":
-						score[0] += 2
-					case "B":
-						score[1] += 2
-					case "C":
-						score[2] += 2
-					case "F":
-						score[3] += 2
-					case "G":
-						score[4] += 2
-					case "H":
-						score[5] += 2
-					case "L":
-						score[6] += 2
-					default:
-					}
+	var c []model.ChoiceItem
+	for _, answer := range choice {
+		q, ok := questions[answer.Number]
+		if !ok {
+			continue
+		}
+		delete(questions, answer.Number)
+		c = append(c, model.ChoiceItem{Number: answer.Number, Data: answer.Data})
+		if q.Type == "B" {
+			for _, item := range answerTrueB {
+				if item.TextNumber == q.TextNumber && item.TrueAnswer == answer.Data {
+					score[1]++
+					break
 				}
 			}
+			continue
 		}
-	}
-
-	var c []model.ChoiceItem
-	for _, item := range choice {
-		newItem := model.ChoiceItem{
-			Number: item.Number,
-			Data:   item.Data,
+		dimension := strings.Index("ABCFGHL", q.Type)
+		if q.Type == "" || dimension < 0 {
+			continue
 		}
-		c = append(c, newItem)
+		for _, item := range answerTrue {
+			if item.TextNumber != q.TextNumber {
+				continue
+			}
+			if answer.Data == "B" {
+				score[dimension]++
+			} else if answer.Data == item.TrueAnswer {
+				score[dimension] += 2
+			}
+			break
+		}
 	}
 	return score, c
 }
+
 func contains(slice []int, value int) bool {
 	for _, item := range slice {
 		if item == value {
