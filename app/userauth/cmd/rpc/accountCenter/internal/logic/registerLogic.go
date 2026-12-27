@@ -1,19 +1,19 @@
 package logic
 
 import (
-	"MuXiFresh-Be-2.0/app/userauth/model"
-	"MuXiFresh-Be-2.0/common/globalKey"
-	"MuXiFresh-Be-2.0/common/tool"
-	"MuXiFresh-Be-2.0/common/xerr"
 	"context"
 	"errors"
-	"go.mongodb.org/mongo-driver/bson/primitive"
 	"time"
 
 	"MuXiFresh-Be-2.0/app/userauth/cmd/rpc/accountCenter/internal/svc"
 	"MuXiFresh-Be-2.0/app/userauth/cmd/rpc/accountCenter/pb"
+	"MuXiFresh-Be-2.0/app/userauth/model"
+	"MuXiFresh-Be-2.0/common/globalKey"
+	"MuXiFresh-Be-2.0/common/tool"
+	"MuXiFresh-Be-2.0/common/xerr"
 
 	"github.com/zeromicro/go-zero/core/logx"
+	"go.mongodb.org/mongo-driver/bson/primitive"
 )
 
 type RegisterLogic struct {
@@ -31,6 +31,10 @@ func NewRegisterLogic(ctx context.Context, svcCtx *svc.ServiceContext) *Register
 }
 
 func (l *RegisterLogic) Register(in *pb.RegisterDataReq) (*pb.RegisterDataResp, error) {
+	hash, err := tool.HashPassword(in.Password)
+	if err != nil {
+		return nil, err
+	}
 	email := tool.NormalizeEmail(in.Email)
 	userInfo := &model.UserInfo{
 		Avatar:    l.svcCtx.Config.DefaultUserInfo.Avatar,
@@ -49,7 +53,7 @@ func (l *RegisterLogic) Register(in *pb.RegisterDataReq) (*pb.RegisterDataResp, 
 	}
 	if err := l.svcCtx.UserAuthClient.Insert(l.ctx, &model.UserAuth{
 		Email:      email,
-		Password:   in.Password,
+		Password:   hash,
 		UserInfoID: userInfo.ID,
 		UpdateAt:   time.Now(),
 		CreateAt:   time.Now(),

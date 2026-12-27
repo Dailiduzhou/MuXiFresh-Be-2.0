@@ -10,6 +10,7 @@ import (
 	"MuXiFresh-Be-2.0/app/userauth/cmd/rpc/accountCenter/internal/svc"
 	"MuXiFresh-Be-2.0/app/userauth/cmd/rpc/accountCenter/pb"
 	"MuXiFresh-Be-2.0/app/userauth/model"
+	"MuXiFresh-Be-2.0/common/tool"
 
 	"go.mongodb.org/mongo-driver/bson/primitive"
 )
@@ -149,6 +150,9 @@ func TestRegister_SuccessNoRollback(t *testing.T) {
 	}
 	userAuthClient := &fakeRegisterUserAuthModel{
 		insertFn: func(ctx context.Context, data *model.UserAuth) error {
+			if !strings.HasPrefix(data.Password, "$2") || !tool.VerifyPassword("p", data.Password) {
+				t.Fatal("password not hashed")
+			}
 			return nil
 		},
 	}
@@ -230,7 +234,7 @@ func TestRegister_CanceledInsertCompensation(t *testing.T) {
 					return 1, tc.deleteErr
 				},
 			}
-			_, err := NewRegisterLogic(ctx, &svc.ServiceContext{UserInfoClient: ui, UserAuthClient: ua}).Register(&pb.RegisterDataReq{Email: "new@qq.com"})
+			_, err := NewRegisterLogic(ctx, &svc.ServiceContext{UserInfoClient: ui, UserAuthClient: ua}).Register(&pb.RegisterDataReq{Email: "new@qq.com", Password: "pw"})
 			if err == nil || strings.Join(calls, " ") != tc.want {
 				t.Fatalf("calls=%q, want %q, err=%v", calls, tc.want, err)
 			}

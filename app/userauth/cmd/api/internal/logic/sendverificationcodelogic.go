@@ -52,8 +52,9 @@ func (l *SendVerificationCodeLogic) SendVerificationCode(req *types.SendEmailCod
 	}
 
 	randCode := tool.RandStringBytes(6)
-	if err = code.SetEmailCode(req.Type, email, randCode); err != nil {
-		l.rollback(email, req.Type, randCode, requestID)
+	previous, err := code.SetEmailCodeWithPrevious(l.ctx, req.Type, email, randCode)
+	if err != nil {
+		l.rollback(email, req.Type, randCode, requestID, previous)
 		return nil, err
 	}
 
@@ -65,7 +66,7 @@ func (l *SendVerificationCodeLogic) SendVerificationCode(req *types.SendEmailCod
 	}
 
 	if err = l.svcCtx.Mailer.Enqueue(body); err != nil {
-		l.rollback(email, req.Type, randCode, requestID)
+		l.rollback(email, req.Type, randCode, requestID, previous)
 		// 队列满/已关闭是运维状态而非用户输入问题，日志记细节，
 		// 返回给前端的是稳定文案，避免把队列实现泄露成提示语。
 		l.Errorf("enqueue verification email for type %s failed: %v", req.Type, err)
@@ -76,10 +77,10 @@ func (l *SendVerificationCodeLogic) SendVerificationCode(req *types.SendEmailCod
 }
 
 // 写码或入队失败后只清理自己的验证码与配额，允许用户立即重试。
-func (l *SendVerificationCodeLogic) rollback(email, codeType, randCode, requestID string) {
+func (l *SendVerificationCodeLogic) rollback(email, codeType, randCode, requestID string, previous code.PreviousEmailCode) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(l.ctx), 3*time.Second)
 	defer cancel()
-	if err := code.DelEmailCodeIfMatchCtx(ctx, codeType, email, randCode); err != nil {
+	if err := code.RollbackEmailCodeCtx(ctx, codeType, email, randCode, previous); err != nil {
 		l.Errorf("rollback verification code for type %s failed: %v", codeType, err)
 	}
 	if err := code.RefundEmailSend(ctx, email, requestID); err != nil {

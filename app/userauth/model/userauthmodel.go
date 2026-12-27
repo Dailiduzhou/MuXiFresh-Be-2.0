@@ -2,11 +2,12 @@ package model
 
 import (
 	"context"
+	"time"
+
 	"github.com/zeromicro/go-zero/core/stores/mon"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
-	"time"
 )
 
 var _ UserAuthModel = (*customUserAuthModel)(nil)
@@ -16,7 +17,8 @@ type (
 	// and implement the added methods in customUserAuthModel.
 	UserAuthModel interface {
 		userAuthModel
-		FindOneByEmailAndPassword(ctx context.Context, Email string, Password string) (*UserAuth, error)
+		FindOneByEmail(ctx context.Context, email string) (*UserAuth, error)
+		UpgradePassword(ctx context.Context, id primitive.ObjectID, old, hash string) (*mongo.UpdateResult, error)
 		FindOneByUserId(ctx context.Context, userId primitive.ObjectID) (*UserAuth, error)
 		UpdateByEmail(ctx context.Context, data *UserAuth) (*mongo.UpdateResult, error)
 		UpdateByUserId(ctx context.Context, data *UserAuth) (*mongo.UpdateResult, error)
@@ -44,10 +46,10 @@ func (m *customUserAuthModel) UpdateByUserId(ctx context.Context, data *UserAuth
 	return res, err
 }
 
-func (m *customUserAuthModel) FindOneByEmailAndPassword(ctx context.Context, Email string, Password string) (*UserAuth, error) {
+func (m *customUserAuthModel) FindOneByEmail(ctx context.Context, email string) (*UserAuth, error) {
 	var data UserAuth
 
-	err := m.conn.FindOne(ctx, &data, bson.M{"email": Email, "password": Password})
+	err := m.conn.FindOne(ctx, &data, bson.M{"email": email})
 
 	switch err {
 	case nil:
@@ -92,4 +94,9 @@ func (m *customUserAuthModel) UpdateEmailByUserIDIfMatch(ctx context.Context, ui
 		fields["email"] = newEmail
 	}
 	return m.conn.UpdateOne(ctx, bson.M{"userInfoID": uid, "email": expectedEmail}, update)
+}
+
+// 登录与改密并发时，只有仍使用原散列的账号可以升级。
+func (m *customUserAuthModel) UpgradePassword(ctx context.Context, id primitive.ObjectID, old, hash string) (*mongo.UpdateResult, error) {
+	return m.conn.UpdateOne(ctx, bson.M{"_id": id, "password": old}, bson.M{"$set": bson.M{"password": hash, "updateAt": time.Now()}})
 }

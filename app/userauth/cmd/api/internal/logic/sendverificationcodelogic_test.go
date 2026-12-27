@@ -185,8 +185,40 @@ func TestSendVerificationCodeRollbackAfterCancellation(t *testing.T) {
 		t.Fatal(err)
 	}
 	cancel()
-	logic.rollback(email, globalKey.Register, "ABC123", "request")
+	logic.rollback(email, globalKey.Register, "ABC123", "request", code.PreviousEmailCode{})
 	if len(server.Keys()) != 0 {
 		t.Fatalf("rollback left keys: %v", server.Keys())
+	}
+}
+
+func TestQueueFullRestoresPreviousCode(t *testing.T) {
+	started, release := make(chan string, 2), make(chan struct{})
+	queue := mailer.NewWithSender(1, 1, func(_, _, v string, _ int) error { started <- v; <-release; return nil })
+	defer queue.Close()
+	defer close(release)
+	l, server := newSendVerificationCodeLogic(t, queue)
+	req := &types.SendEmailCodeReq{Type: globalKey.Register, Email: "user@example.com"}
+	if _, err := l.SendVerificationCode(req); err != nil {
+		t.Fatal(err)
+	}
+	var first string
+	select {
+	case first = <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("sender did not start")
+	}
+	if err := queue.Enqueue(mailer.Message{}); err != nil {
+		t.Fatal(err)
+	}
+	server.FastForward(time.Minute)
+	if _, err := l.SendVerificationCode(req); err == nil {
+		t.Fatal("expected full queue")
+	}
+	key := req.Type + req.Email
+	if ttl := server.TTL(key); ttl != 9*time.Minute {
+		t.Fatal(ttl)
+	}
+	if !code.VerifyEmailCode(req.Type, req.Email, first) {
+		t.Fatal("first code should still be valid")
 	}
 }

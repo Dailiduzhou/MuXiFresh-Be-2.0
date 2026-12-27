@@ -1,19 +1,19 @@
 package logic
 
 import (
+	"context"
+	"fmt"
+	"time"
+
 	"MuXiFresh-Be-2.0/app/userauth/cmd/api/internal/common/code"
+	"MuXiFresh-Be-2.0/app/userauth/cmd/api/internal/svc"
+	"MuXiFresh-Be-2.0/app/userauth/cmd/api/internal/types"
 	"MuXiFresh-Be-2.0/app/userauth/cmd/rpc/accountCenter/accountcenterclient"
 	"MuXiFresh-Be-2.0/common/ctxData"
 	"MuXiFresh-Be-2.0/common/globalKey"
 	"MuXiFresh-Be-2.0/common/tool"
-	"context"
-	"fmt"
+
 	"github.com/golang-jwt/jwt/v4"
-	"time"
-
-	"MuXiFresh-Be-2.0/app/userauth/cmd/api/internal/svc"
-	"MuXiFresh-Be-2.0/app/userauth/cmd/api/internal/types"
-
 	"github.com/zeromicro/go-zero/core/logx"
 )
 
@@ -38,6 +38,9 @@ var (
 )
 
 func (l *RegisterLogic) Register(req *types.RegisterReq) (resp *types.RegisterResp, err error) {
+	if err := tool.ValidatePassword(req.Password); err != nil {
+		return nil, err
+	}
 	email, err := tool.ValidateEmail(req.Email)
 	if err != nil {
 		return nil, err
@@ -50,7 +53,7 @@ func (l *RegisterLogic) Register(req *types.RegisterReq) (resp *types.RegisterRe
 	//写入数据库
 	registerDataResp, err := l.svcCtx.AccountCenterClient.Register(l.ctx, &accountcenterclient.RegisterDataReq{
 		Email:    email,
-		Password: tool.EncryptedPasswordMD5(req.Password),
+		Password: req.Password,
 	})
 	if err != nil {
 		l.restoreCode(email, req.VerifyCode)

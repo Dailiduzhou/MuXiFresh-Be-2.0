@@ -3,6 +3,7 @@ package logic
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"MuXiFresh-Be-2.0/app/userauth/cmd/api/internal/config"
@@ -19,11 +20,13 @@ import (
 type fakeAccountCenter struct {
 	registerErr error
 	setEmailErr error
+	password    string
 	registered  int
 	setEmail    int
 }
 
-func (f *fakeAccountCenter) Register(context.Context, *accountcenterclient.RegisterDataReq, ...grpc.CallOption) (*accountcenterclient.RegisterDataResp, error) {
+func (f *fakeAccountCenter) Register(_ context.Context, in *accountcenterclient.RegisterDataReq, _ ...grpc.CallOption) (*accountcenterclient.RegisterDataResp, error) {
+	f.password = in.Password
 	f.registered++
 	if f.registerErr != nil {
 		return nil, f.registerErr
@@ -31,11 +34,13 @@ func (f *fakeAccountCenter) Register(context.Context, *accountcenterclient.Regis
 	return &accountcenterclient.RegisterDataResp{ID: "507f1f77bcf86cd799439011"}, nil
 }
 
-func (f *fakeAccountCenter) Login(context.Context, *accountcenterclient.LoginVerifyReq, ...grpc.CallOption) (*accountcenterclient.LoginVerifyResp, error) {
+func (f *fakeAccountCenter) Login(_ context.Context, in *accountcenterclient.LoginVerifyReq, _ ...grpc.CallOption) (*accountcenterclient.LoginVerifyResp, error) {
+	f.password = in.Password
 	return &accountcenterclient.LoginVerifyResp{}, nil
 }
 
-func (f *fakeAccountCenter) SetPassword(context.Context, *accountcenterclient.SetPasswordReq, ...grpc.CallOption) (*accountcenterclient.SetPasswordResp, error) {
+func (f *fakeAccountCenter) SetPassword(_ context.Context, in *accountcenterclient.SetPasswordReq, _ ...grpc.CallOption) (*accountcenterclient.SetPasswordResp, error) {
+	f.password = in.Password
 	return &accountcenterclient.SetPasswordResp{}, nil
 }
 
@@ -148,5 +153,35 @@ func TestSetEmailRestoresCodeWhenRPCFailsThenRetries(t *testing.T) {
 	}
 	if client.setEmail != 2 {
 		t.Fatalf("expected the retry to reach the RPC, got %d calls", client.setEmail)
+	}
+}
+
+func TestPasswordAPIValidationAndForwarding(t *testing.T) {
+	stubRegisterSeams(t, true)
+	client := &fakeAccountCenter{}
+	s := registerServiceContext(client)
+	ctx := context.Background()
+	for _, pw := range []string{"", "plain&%", strings.Repeat("字", 25)} {
+		for _, call := range []func() error{
+			func() error { _, err := NewLoginLogic(ctx, s).Login(&types.LoginReq{Password: pw}); return err },
+			func() error {
+				_, err := NewRegisterLogic(ctx, s).Register(&types.RegisterReq{Email: "x@example.com", Password: pw})
+				return err
+			},
+			func() error {
+				_, err := NewSetPasswordLogic(ctx, s).SetPassword(&types.SetPasswordReq{Password: pw})
+				return err
+			},
+		} {
+			client.password = "untouched"
+			err := call()
+			if pw == "plain&%" {
+				if err != nil || client.password != pw {
+					t.Fatal("failed to forward password", err)
+				}
+			} else if err == nil || client.password != "untouched" {
+				t.Fatal("invalid password passed validation")
+			}
+		}
 	}
 }

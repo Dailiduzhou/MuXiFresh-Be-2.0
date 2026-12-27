@@ -1,16 +1,16 @@
 package logic
 
 import (
-	"MuXiFresh-Be-2.0/app/userauth/cmd/rpc/accountCenter/accountcenterclient"
-	"MuXiFresh-Be-2.0/common/ctxData"
-	"MuXiFresh-Be-2.0/common/tool"
 	"context"
-	"github.com/golang-jwt/jwt/v4"
 	"time"
 
 	"MuXiFresh-Be-2.0/app/userauth/cmd/api/internal/svc"
 	"MuXiFresh-Be-2.0/app/userauth/cmd/api/internal/types"
+	"MuXiFresh-Be-2.0/app/userauth/cmd/rpc/accountCenter/accountcenterclient"
+	"MuXiFresh-Be-2.0/common/ctxData"
+	"MuXiFresh-Be-2.0/common/tool"
 
+	"github.com/golang-jwt/jwt/v4"
 	"github.com/zeromicro/go-zero/core/logx"
 )
 
@@ -29,10 +29,13 @@ func NewLoginLogic(ctx context.Context, svcCtx *svc.ServiceContext) *LoginLogic 
 }
 
 func (l *LoginLogic) Login(req *types.LoginReq) (resp *types.LoginResp, err error) {
+	if err := tool.ValidatePassword(req.Password); err != nil {
+		return nil, err
+	}
 
 	loginResp, err := l.svcCtx.AccountCenterClient.Login(l.ctx, &accountcenterclient.LoginVerifyReq{
 		Email:    req.UserName,
-		Password: tool.EncryptedPasswordMD5(req.Password),
+		Password: req.Password,
 	})
 	if err != nil {
 		return nil, err

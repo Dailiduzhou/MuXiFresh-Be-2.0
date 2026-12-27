@@ -419,3 +419,85 @@ func TestReserveEmailSendAtomicAndLateRefund(t *testing.T) {
 		t.Fatalf("quota did not clear: %v %v", err, server.Keys())
 	}
 }
+
+func TestEmailCodeAttemptLimit(t *testing.T) {
+	server := withMiniredis(t)
+	for _, reset := range []bool{false, true} {
+		if err := SetEmailCode("r", "x", "A"); err != nil {
+			t.Fatal(err)
+		}
+		for range 4 {
+			if VerifyEmailCode("r", "x", "wrong") {
+				t.Fatal("wrong verified")
+			}
+		}
+		if reset {
+			if err := SetEmailCode("r", "x", "B"); err != nil {
+				t.Fatal(err)
+			}
+			if VerifyEmailCode("r", "x", "A") || !VerifyEmailCode("r", "x", "B") {
+				t.Fatal("resend did not reset attempts")
+			}
+		} else if VerifyEmailCode("r", "x", "wrong") || VerifyEmailCode("r", "x", "A") || len(server.Keys()) != 0 {
+			t.Fatal("fifth failure must revoke", server.Keys())
+		}
+	}
+}
+
+func TestRollbackEmailCodeTTLAndGeneration(t *testing.T) {
+	for _, tc := range []string{"valid", "expired", "concurrent", "same code", "attempts"} {
+		t.Run(tc, func(t *testing.T) {
+			server := withMiniredis(t)
+			ctx := context.Background()
+			set := func(v string) PreviousEmailCode {
+				p, err := SetEmailCodeWithPrevious(ctx, "r", "x", v)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return p
+			}
+			set("A")
+			server.FastForward(8 * time.Minute)
+			if tc == "attempts" {
+				for range 4 {
+					VerifyEmailCode("r", "x", "wrong")
+				}
+			}
+			p := set("B")
+			server.FastForward(time.Minute)
+			switch tc {
+			case "expired":
+				server.FastForward(time.Minute)
+			case "concurrent":
+				set("C")
+			case "same code":
+				set("B")
+			}
+			if err := RollbackEmailCodeCtx(ctx, "r", "x", "B", p); err != nil {
+				t.Fatal(err)
+			}
+			switch tc {
+			case "valid":
+				if server.TTL("rx") != time.Minute || VerifyEmailCode("r", "x", "B") || !VerifyEmailCode("r", "x", "A") {
+					t.Fatal("bad restore")
+				}
+			case "expired":
+				if server.Exists("rx") {
+					t.Fatal("revived expired code")
+				}
+			case "concurrent":
+				if !VerifyEmailCode("r", "x", "C") {
+					t.Fatal("overwrote C")
+				}
+			case "same code":
+				if !VerifyEmailCode("r", "x", "B") {
+					t.Fatal("overwrote new B")
+				}
+			case "attempts":
+				if VerifyEmailCode("r", "x", "wrong") || VerifyEmailCode("r", "x", "A") {
+					t.Fatal("reset old attempts")
+				}
+			}
+		})
+	}
+}

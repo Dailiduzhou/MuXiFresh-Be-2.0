@@ -1,13 +1,13 @@
 package logic
 
 import (
-	"MuXiFresh-Be-2.0/app/userauth/cmd/rpc/accountCenter/accountcenterclient"
-	"MuXiFresh-Be-2.0/common/ctxData"
-	"MuXiFresh-Be-2.0/common/tool"
 	"context"
 
 	"MuXiFresh-Be-2.0/app/userauth/cmd/api/internal/svc"
 	"MuXiFresh-Be-2.0/app/userauth/cmd/api/internal/types"
+	"MuXiFresh-Be-2.0/app/userauth/cmd/rpc/accountCenter/accountcenterclient"
+	"MuXiFresh-Be-2.0/common/ctxData"
+	"MuXiFresh-Be-2.0/common/tool"
 
 	"github.com/zeromicro/go-zero/core/logx"
 )
@@ -27,10 +27,13 @@ func NewSetPasswordLogic(ctx context.Context, svcCtx *svc.ServiceContext) *SetPa
 }
 
 func (l *SetPasswordLogic) SetPassword(req *types.SetPasswordReq) (resp *types.SetPasswordResp, err error) {
+	if err := tool.ValidatePassword(req.Password); err != nil {
+		return nil, err
+	}
 
 	setPasswordResp, err := l.svcCtx.AccountCenterClient.SetPassword(l.ctx, &accountcenterclient.SetPasswordReq{
 		Email:    tool.NormalizeEmail(ctxData.GetEmailFromCtx(l.ctx)),
-		Password: tool.EncryptedPasswordMD5(req.Password),
+		Password: req.Password,
 	})
 	if err != nil {
 		return nil, err
