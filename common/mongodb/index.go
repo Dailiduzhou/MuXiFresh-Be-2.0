@@ -95,7 +95,11 @@ func EnsureIndex(ctx context.Context, client *mongo.Client, db string, spec Inde
 // 名字命中而键不同（可能被他人复用该名）不擅自删除，仅记日志。
 func DropIndexByKey(ctx context.Context, client *mongo.Client, db, collection, name string, want bson.D) error {
 	return dropIndex(ctx, client, db, collection, name, func(info *indexInfo) bool {
-		return keysMatch(info.Key, want)
+		if !keysMatch(info.Key, want) {
+			logx.Errorf("index %s on %s has unexpected keys %v, skip drop", name, collection, info.Key)
+			return false
+		}
+		return true
 	})
 }
 
@@ -104,13 +108,6 @@ func DropIndexByKey(ctx context.Context, client *mongo.Client, db, collection, n
 func DropIndexIfNotMatching(ctx context.Context, client *mongo.Client, db, name string, want IndexSpec) error {
 	return dropIndex(ctx, client, db, want.Collection, name, func(info *indexInfo) bool {
 		return keysMatch(info.Key, want.Keys) && !indexMatches(info, want)
-	})
-}
-
-// DropIndexIfMatching 仅删除名称与完整定义均符合预期的废弃索引。
-func DropIndexIfMatching(ctx context.Context, client *mongo.Client, db string, legacy IndexSpec) error {
-	return dropIndex(ctx, client, db, legacy.Collection, legacy.Name, func(info *indexInfo) bool {
-		return indexMatches(info, legacy)
 	})
 }
 
@@ -124,7 +121,8 @@ func dropIndex(ctx context.Context, client *mongo.Client, db, collection, name s
 		return nil
 	}
 	if !shouldDrop(info) {
-		logx.Infof("index %s retained, skip drop", name)
+		logx.Infof("index %s on %s retained (key=%v unique=%v sparse=%v partial=%v), skip drop",
+			name, collection, info.Key, info.Unique, info.Sparse, info.PartialFilterExpression)
 		return nil
 	}
 	if _, err := coll.Indexes().DropOne(ctx, name); err != nil {
@@ -185,7 +183,7 @@ func findIndexByDefinition(ctx context.Context, coll *mongo.Collection, spec Ind
 func indexMatches(info *indexInfo, spec IndexSpec) bool {
 	return info.Unique == spec.Unique &&
 		info.Sparse == spec.Sparse &&
-		info.PartialFilterExpression == nil &&
+		len(info.PartialFilterExpression) == 0 &&
 		keysMatch(info.Key, spec.Keys)
 }
 

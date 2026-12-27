@@ -343,6 +343,20 @@ func TestUserauthKeeper(t *testing.T) {
 			t.Fatalf("keeper = %v, %v, want %v", got, err, tc.want)
 		}
 	}
+	// 同一 userinfo 存在多条 userauth 时保留较新的登录记录。
+	sameOwner := []emailDoc{
+		{ID: oidNew, UserInfoID: newer, Email: "dup@qq.com"},
+		{ID: oidOld, UserInfoID: newer, Email: "dup@QQ.COM"},
+	}
+	got, err := userauthKeeper(sameOwner, key, func(uid primitive.ObjectID) (string, error) {
+		if uid == newer {
+			return key, nil
+		}
+		return "", nil
+	})
+	if err != nil || got != oidNew {
+		t.Fatalf("same owner keeper = %v, %v, want %v", got, err, oidNew)
+	}
 }
 
 func TestRun_UnsetsOnlyMatchingRawDomain(t *testing.T) {
