@@ -1,15 +1,17 @@
 package model
 
 import (
-	"MuXiFresh-Be-2.0/common/globalKey"
 	"context"
 	"fmt"
+	"time"
+
+	"MuXiFresh-Be-2.0/common/globalKey"
+
 	"github.com/zeromicro/go-zero/core/stores/mon"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
-	"time"
 )
 
 var _ ScheduleModel = (*customScheduleModel)(nil)
@@ -19,6 +21,7 @@ type (
 	// and implement the added methods in customScheduleModel.
 	ScheduleModel interface {
 		scheduleModel
+		UpdateAdmissionStatus(ctx context.Context, id primitive.ObjectID, expected, status string) (*mongo.UpdateResult, error)
 		FindOneByUserId(ctx context.Context, userId string) (*Schedule, error)
 		FindByUserIds(ctx context.Context, userIds []string) ([]*Schedule, error)
 		UpdateByUserId(ctx context.Context, data *Schedule) (*mongo.UpdateResult, error)
@@ -148,4 +151,13 @@ func (m *defaultScheduleModel) InsertGetID(ctx context.Context, data *Schedule) 
 		return "", err
 	}
 	return fmt.Sprint(result.InsertedID), nil
+}
+
+// 只写录取状态，并用旧值保护并发审阅与失败补偿。老文档可能缺少该字段。
+func (m *customScheduleModel) UpdateAdmissionStatus(ctx context.Context, id primitive.ObjectID, expected, status string) (*mongo.UpdateResult, error) {
+	filter := bson.M{"_id": id, "admission_status": expected}
+	if expected == "" {
+		filter["admission_status"] = bson.M{"$in": bson.A{"", nil}}
+	}
+	return m.conn.UpdateOne(ctx, filter, bson.M{"$set": bson.M{"admission_status": status, "updateAt": time.Now()}})
 }

@@ -2,12 +2,14 @@ package model
 
 import (
 	"context"
+	"errors"
+	"time"
+
 	"github.com/zeromicro/go-zero/core/stores/mon"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
-	"time"
 )
 
 var _ EntryFormModel = (*customEntryFormModel)(nil)
@@ -17,6 +19,7 @@ type (
 	// and implement the added methods in customEntryFormModel.
 	EntryFormModel interface {
 		entryFormModel
+		UpdateAdmissionStatus(ctx context.Context, id primitive.ObjectID, expected, status string) (*mongo.UpdateResult, error)
 		// InsertReturnID 用调用方传入的 now 作为创建时间与届次来源，
 		// 保证与提交时的截止校验取同一时刻，避免跨越 7/1 分界时校验届次与落库届次不一致。
 		InsertReturnID(ctx context.Context, data *EntryForm, now time.Time) (interface{}, error)
@@ -71,6 +74,7 @@ func (m *customEntryFormModel) UpdateSubmission(ctx context.Context, data *Entry
 	fields := *data
 	fields.ID, fields.UserId = primitive.NilObjectID, primitive.NilObjectID
 	fields.SubmitRev = 0
+	fields.AdmissionStatus = ""
 	fields.UpdateAt = time.Now()
 	return m.conn.UpdateOne(ctx, filter, bson.M{
 		"$set": fields,
@@ -188,4 +192,25 @@ func (m *customEntryFormModel) SetInterviewComment(ctx context.Context, formID s
 		return 0, false, nil
 	}
 	return expectedRev + 1, true, nil
+}
+
+// 只写录取状态，并用旧值保护并发审阅与失败补偿。老文档可能缺少该字段。
+func (m *customEntryFormModel) UpdateAdmissionStatus(ctx context.Context, id primitive.ObjectID, expected, status string) (*mongo.UpdateResult, error) {
+	filter := bson.M{"_id": id, "admission_status": expected}
+	if expected == "" {
+		filter["admission_status"] = bson.M{"$in": bson.A{"", nil}}
+	}
+	return m.conn.UpdateOne(ctx, filter, bson.M{"$set": bson.M{"admission_status": status, "updateAt": time.Now()}})
+}
+
+// OptionalEntryForm 仅用于展示附加资料，缺表时保留成员，其他错误仍返回。
+func OptionalEntryForm(ctx context.Context, forms EntryFormModel, id primitive.ObjectID) (*EntryForm, error) {
+	if id.IsZero() {
+		return &EntryForm{}, nil
+	}
+	form, err := forms.FindOne(ctx, id.Hex())
+	if errors.Is(err, ErrNotFound) {
+		return &EntryForm{}, nil
+	}
+	return form, err
 }

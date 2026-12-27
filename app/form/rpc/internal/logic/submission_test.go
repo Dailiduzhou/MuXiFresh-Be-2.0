@@ -39,7 +39,7 @@ func TestSubmissionInitialRevisionAndMissingUpdate(t *testing.T) {
 	s.FormClient = m
 	req := &pb.CreateReq{UserId: uid.Hex(), Avatar: "https://example.com/a.png"}
 	resp, err := NewCreateFormLogic(ctx, s).CreateForm(req)
-	if err != nil || m.form.SubmitRev != 1 {
+	if err != nil || m.form.SubmitRev != 1 || m.form.AdmissionStatus != "已报名" {
 		t.Fatalf("inserted=%+v err=%v", m.form, err)
 	}
 	req.FormId = resp.FormID

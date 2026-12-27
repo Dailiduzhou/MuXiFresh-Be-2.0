@@ -7,8 +7,9 @@ import (
 )
 
 type EntryForm struct {
-	ID     primitive.ObjectID `bson:"_id,omitempty" json:"id,omitempty"`
-	UserId primitive.ObjectID `bson:"user_id,omitempty" json:"user_id,omitempty"`
+	ID              primitive.ObjectID `bson:"_id,omitempty" json:"id,omitempty"`
+	UserId          primitive.ObjectID `bson:"user_id,omitempty" json:"user_id,omitempty"`
+	AdmissionStatus string             `bson:"admission_status,omitempty" json:"admission_status,omitempty"`
 	// Cycle 标识报名所属届次（如 2026autumn）。同一用户每个届次至多一份表，
 	// 往届表在重报时保留，见 CycleOf / FindOneByUserId。
 	Cycle         string `bson:"cycle,omitempty" json:"cycle,omitempty"`

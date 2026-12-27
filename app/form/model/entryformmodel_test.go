@@ -38,7 +38,7 @@ func TestSubmissionRevisionBSON(t *testing.T) {
 	c := &formCollection{}
 	m := &customEntryFormModel{newDefaultEntryFormModel(&mon.Model{Collection: c})}
 	id, uid := primitive.NewObjectID(), primitive.NewObjectID()
-	if _, err := m.UpdateSubmission(ctx, &EntryForm{ID: id, UserId: uid, SubmitRev: 2, Major: "CS"}); err != nil {
+	if _, err := m.UpdateSubmission(ctx, &EntryForm{ID: id, UserId: uid, SubmitRev: 2, AdmissionStatus: "已转正", Major: "CS"}); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := bson.Marshal(c.update)
@@ -68,5 +68,26 @@ func TestFindByGroupFilter(t *testing.T) {
 	want := bson.M{"createAt": bson.M{"$gte": start, "$lte": end}, "group": "Backend", "grade": "大一"}
 	if !reflect.DeepEqual(c.filter.(bson.D).Map(), want) {
 		t.Fatalf("filter=%v", c.filter)
+	}
+}
+
+func TestAdmissionUpdateMatchesLegacyAndGuardsRollback(t *testing.T) {
+	c := &formCollection{}
+	m := &customEntryFormModel{newDefaultEntryFormModel(&mon.Model{Collection: c})}
+	id := primitive.NewObjectID()
+	for _, tc := range []struct {
+		old, next string
+		expected  any
+	}{
+		{"", "已报名", bson.M{"$in": bson.A{"", nil}}},
+		{"已报名", "", "已报名"},
+	} {
+		if _, err := m.UpdateAdmissionStatus(context.Background(), id, tc.old, tc.next); err != nil {
+			t.Fatal(err)
+		}
+		fields := c.update.(bson.M)["$set"].(bson.M)
+		if !reflect.DeepEqual(c.filter, bson.M{"_id": id, "admission_status": tc.expected}) || fields["admission_status"] != tc.next || len(fields) != 2 {
+			t.Fatal(c.filter, fields)
+		}
 	}
 }

@@ -114,7 +114,11 @@ func buildReviewRows(ctx context.Context, svcCtx *svc.ServiceContext, group, sch
 			logx.WithContext(ctx).Errorf("buildReviewRows: missing schedule for user %s, skip", userId)
 			continue
 		}
-		if status != "" && schedule.AdmissionStatus != status {
+		admissionStatus := entryForm.AdmissionStatus
+		if admissionStatus == "" {
+			admissionStatus = schedule.AdmissionStatus
+		}
+		if status != "" && admissionStatus != status {
 			continue
 		}
 
@@ -147,7 +151,7 @@ func buildReviewRows(ctx context.Context, svcCtx *svc.ServiceContext, group, sch
 			QQ:                  userInfo.QQ,
 			FormID:              entryForm.ID.Hex(),
 			UserId:              userId,
-			AdmissionStatus:     schedule.AdmissionStatus,
+			AdmissionStatus:     admissionStatus,
 			ScheduleID:          schedule.ID.Hex(),
 			Understanding:       entryForm.Knowledge,
 			Reason:              entryForm.Reason,
